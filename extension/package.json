@@ -1,0 +1,22 @@
+{
+  "name": "gpt-image-bridge",
+  "version": "1.3.0",
+  "description": "ChatGPT 구독(Codex CLI)으로 GPT 이미지를 만드는 Claude 데스크톱 확장 프로그램",
+  "type": "module",
+  "main": "launcher/index.js",
+  "private": true,
+  "license": "MIT",
+  "engines": { "node": ">=20.9.0" },
+  "scripts": {
+    "start": "node launcher/index.js",
+    "test": "node test/offline-test.js",
+    "test:live": "node test/live-test.js",
+    "test:update": "node test/update-test.js",
+    "build": "node ../scripts/build.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "sharp": "0.35.5",
+    "zod": "^4.0.0"
+  }
+}
