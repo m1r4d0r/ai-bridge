@@ -1,11 +1,15 @@
-// Codex CLI 찾기·실행. `codex exec`의 JSON 이벤트 출력을 모아 돌려준다.
-import { spawn, execFile, execFileSync } from "node:child_process";
+// Codex CLI 찾기·실행. Node 없이 codex.exe를 직접 실행하고, `codex exec`의 JSON 이벤트 출력을 모아 돌려준다.
+// 쓸 수 있는 Codex는 두 곳에서 찾는다:
+//   managed: 이 확장 프로그램이 받아 둔 것 (config.codexDir/<버전>/package/vendor/<triple>/bin/codex.exe)
+//   npm:     사용자가 npm으로 전역 설치한 것 (…\npm\node_modules\@openai\codex)
+// 둘 다 있으면 버전이 높은 쪽, 같으면 managed를 쓴다.
+import { spawn, execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import { config } from "./config.js";
 
-/** 실패 종류: no_node | not_installed | login | quota | timeout | no_image | codex_error */
+/** 실패 종류: not_installed | login | quota | timeout | no_image | codex_error */
 export class CodexError extends Error {
   constructor(kind, message, detail = "") {
     super(message);
@@ -26,100 +30,121 @@ export function classifyFailure(text) {
   return "codex_error";
 }
 
-let cachedNode;
-/**
- * PC에 설치된 node.exe 경로. Claude 앱 내장 Node로 서버가 돌 때도
- * Codex와 npm은 PC의 Node로 실행해야 하므로 따로 찾는다. 없으면 null.
- */
-export function findNode() {
-  if (cachedNode !== undefined) return cachedNode;
-  const candidates = [];
-  if (/^node(\.exe)?$/i.test(path.basename(process.execPath))) candidates.push(process.execPath);
+/** 이 PC에 맞는 Codex 플랫폼 이름. npm 패키지 접미사와 실행 파일 폴더 이름. */
+export const PLATFORM =
+  process.arch === "arm64"
+    ? { suffix: "win32-arm64", triple: "aarch64-pc-windows-msvc" }
+    : { suffix: "win32-x64", triple: "x86_64-pc-windows-msvc" };
+
+/** 압축을 푼 Codex 패키지 폴더(package/ 위) 안의 codex.exe 경로. */
+export function exeInPackage(packageDir) {
+  return path.join(packageDir, "vendor", PLATFORM.triple, "bin", "codex.exe");
+}
+
+/** "0.172.0" 비교. a가 더 크면 양수. */
+export function compareVersions(a, b) {
+  const pa = String(a).split(/[.-]/).map((x) => parseInt(x, 10) || 0);
+  const pb = String(b).split(/[.-]/).map((x) => parseInt(x, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) - (pb[i] ?? 0);
+  }
+  return 0;
+}
+
+/** 받아 둔 Codex 버전 폴더에 설치가 끝났다는 표시로 남기는 파일. */
+export const INSTALLED_MARK = ".installed";
+
+/** 확장 프로그램이 받아 둔 Codex들 (설치가 끝난 것만, 버전 높은 순). */
+export function managedInstalls() {
+  let names = [];
   try {
-    const out = execFileSync("where.exe", ["node"], { encoding: "utf8", windowsHide: true });
-    candidates.push(...out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean));
+    names = fs.readdirSync(config.codexDir);
   } catch {}
-  for (const base of [process.env.ProgramFiles, process.env["ProgramFiles(x86)"]]) {
-    if (base) candidates.push(path.join(base, "nodejs", "node.exe"));
+  return names
+    .filter((n) => /^\d+\.\d+\.\d+$/.test(n) && fs.existsSync(path.join(config.codexDir, n, INSTALLED_MARK)))
+    .map((version) => ({ version, exe: exeInPackage(path.join(config.codexDir, version, "package")), source: "managed" }))
+    .filter((c) => fs.existsSync(c.exe))
+    .sort((a, b) => compareVersions(b.version, a.version));
+}
+
+/** npm 전역 설치 폴더(…\node_modules) 후보. Node 없이 찾을 수 있는 위치만 본다. */
+function npmGlobalRoots() {
+  const roots = [];
+  if (process.env.npm_config_prefix) roots.push(path.join(process.env.npm_config_prefix, "node_modules"));
+  if (process.env.APPDATA) roots.push(path.join(process.env.APPDATA, "npm", "node_modules"));
+  return roots;
+}
+
+/** npm으로 전역 설치된 Codex. 없으면 null. */
+export function npmInstall() {
+  for (const root of npmGlobalRoots()) {
+    const pkgDir = path.join(root, "@openai", "codex");
+    let version;
+    try {
+      version = JSON.parse(fs.readFileSync(path.join(pkgDir, "package.json"), "utf8")).version;
+    } catch {
+      continue;
+    }
+    const platformPkg = `codex-${PLATFORM.suffix}`;
+    const exe = [path.join(pkgDir, "node_modules", "@openai", platformPkg), path.join(root, "@openai", platformPkg)]
+      .map(exeInPackage)
+      .find((p) => fs.existsSync(p));
+    if (exe) return { version, exe, source: "npm", packageRoot: pkgDir };
   }
-  cachedNode = candidates.find((p) => fs.existsSync(p)) ?? null;
-  return cachedNode;
+  return null;
 }
 
-/** npm 전역 설치 폴더(…\node_modules). PC Node 옆의 npm에게 묻고, 안 되면 %APPDATA%\npm. */
-let cachedGlobalRoot;
-export function npmGlobalRoot() {
-  if (cachedGlobalRoot) return cachedGlobalRoot;
-  const fallback = path.join(process.env.APPDATA ?? "", "npm", "node_modules");
-  try {
-    const out = execFileSync("cmd.exe", npmArgs("root -g"), {
-      encoding: "utf8",
-      windowsHide: true,
-      windowsVerbatimArguments: true,
-      timeout: 15000,
-    });
-    cachedGlobalRoot = out.trim().split(/\r?\n/).pop() || fallback;
-  } catch {
-    cachedGlobalRoot = fallback;
-  }
-  return cachedGlobalRoot;
+/** 지금 쓸 Codex: { version, exe, source, packageRoot? }. 없으면 null. */
+export function findCodex() {
+  const candidates = [...managedInstalls().slice(0, 1), npmInstall()].filter(Boolean);
+  candidates.sort((a, b) => compareVersions(b.version, a.version) || (a.source === "managed" ? -1 : 1));
+  return candidates[0] ?? null;
 }
 
-/** cmd.exe로 npm을 부를 인자. 경로에 공백이 있어도 되도록 전체를 한 번 더 따옴표로 감싼다. */
-export function npmArgs(rest) {
-  return ["/d", "/s", "/c", `""${npmCmd()}" ${rest}"`];
-}
-
-/** PC Node 옆의 npm.cmd. 없으면 PATH의 npm에 맡긴다. */
-export function npmCmd() {
-  const node = findNode();
-  const beside = node ? path.join(path.dirname(node), "npm.cmd") : "";
-  return beside && fs.existsSync(beside) ? beside : "npm";
-}
-
-export function codexPackageDir() {
-  return path.join(npmGlobalRoot(), "@openai", "codex");
-}
-
-export function codexJsPath() {
-  return path.join(codexPackageDir(), "bin", "codex.js");
-}
-
-/** 설치된 Codex CLI 버전. 없으면 null. */
 export function installedCodexVersion() {
-  try {
-    return JSON.parse(fs.readFileSync(path.join(codexPackageDir(), "package.json"), "utf8")).version;
-  } catch {
-    return null;
-  }
+  return findCodex()?.version ?? null;
 }
 
-/** Codex를 실행할 수 없으면 이유를 담은 CodexError를 던진다. */
-export function assertCodexReady() {
-  if (!findNode()) {
-    throw new CodexError(
-      "no_node",
-      "PC에 Node.js가 없습니다. https://nodejs.org 에서 LTS(24 권장)를 설치한 뒤 Claude를 다시 시작하세요.",
-    );
-  }
-  if (!fs.existsSync(codexJsPath())) {
+/** Codex를 실행할 수 없으면 이유를 담은 CodexError를 던진다. 쓸 Codex를 돌려준다. */
+export function requireCodex() {
+  const codex = findCodex();
+  if (!codex) {
     throw new CodexError(
       "not_installed",
-      "Codex CLI가 설치되어 있지 않습니다. gpt_image_setup 도구(action: install_codex)로 설치할 수 있습니다.",
+      "Codex CLI가 없습니다. gpt_image_setup 도구(action: install_codex)로 설치할 수 있습니다.",
     );
   }
+  return codex;
 }
 
-/** codex <args>를 짧게 실행해 출력 문자열을 돌려준다 (login status 등). */
-export function runCodexShort(args, timeoutMs = 20000) {
+/** codex.exe에 넘길 환경. npm 설치본이면 npm 래퍼(codex.js)가 붙이는 값과 같게 맞춘다. */
+function codexEnv(codex) {
+  const env = { ...process.env };
+  delete env.CODEX_MANAGED_BY_NPM;
+  if (codex.source === "npm") {
+    env.CODEX_MANAGED_PACKAGE_ROOT = codex.packageRoot;
+    env.CODEX_MANAGED_BY_NPM = "1";
+  }
+  return env;
+}
+
+/** codex <args>를 짧게 실행해 출력 문자열을 돌려준다 (login status, --version 등). */
+export function runCodexShort(args, { timeoutMs = 20000, codex = findCodex() } = {}) {
+  if (!codex) return Promise.resolve({ ok: false, text: "Codex CLI 없음" });
   return new Promise((resolve) => {
     execFile(
-      findNode(),
-      [codexJsPath(), ...args],
-      { encoding: "utf8", windowsHide: true, timeout: timeoutMs },
+      codex.exe,
+      args,
+      { encoding: "utf8", windowsHide: true, timeout: timeoutMs, env: codexEnv(codex) },
       (err, stdout, stderr) => resolve({ ok: !err, text: `${stdout}\n${stderr}`.trim() }),
     );
   });
+}
+
+/** codex <args>를 띄워 둔다 (login처럼 사용자가 브라우저에서 마칠 때까지 기다리는 명령). */
+export function spawnCodex(args) {
+  const codex = requireCodex();
+  return spawn(codex.exe, args, { windowsHide: true, env: codexEnv(codex) });
 }
 
 /**
@@ -128,14 +153,14 @@ export function runCodexShort(args, timeoutMs = 20000) {
  * 반환: { exitCode, threadId, messages, errors, usage, stderrTail, durationMs }
  */
 export function runCodex({ prompt, references = [], cwd, effort }) {
+  let codex;
   try {
-    assertCodexReady();
+    codex = requireCodex();
   } catch (err) {
     return Promise.reject(err);
   }
 
   const args = [
-    codexJsPath(),
     "exec",
     "--skip-git-repo-check",
     "-s",
@@ -150,9 +175,9 @@ export function runCodex({ prompt, references = [], cwd, effort }) {
   for (const ref of references) args.push("--image", ref);
 
   const started = Date.now();
-  const child = spawn(findNode(), args, {
+  const child = spawn(codex.exe, args, {
     cwd,
-    env: process.env,
+    env: codexEnv(codex),
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
   });
@@ -239,7 +264,7 @@ function parseJson(line) {
   }
 }
 
-/** Windows에서 codex.js가 띄운 하위 프로세스까지 함께 종료한다. */
+/** codex.exe가 띄운 하위 프로세스까지 함께 종료한다. */
 function killTree(pid) {
   if (!pid) return;
   execFile("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true }, () => {});

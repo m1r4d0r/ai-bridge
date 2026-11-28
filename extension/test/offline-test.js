@@ -16,6 +16,7 @@ process.env.GPT_IMAGE_TIMEOUT_SEC = "${user_config.timeout_sec}";
 process.env.GPT_IMAGE_AUTO_UPDATE_CODEX = "false";
 process.env.GPT_IMAGE_AUTO_UPDATE = "false";
 process.env.GPT_IMAGE_UPDATES_DIR = path.join(tmp, "updates");
+process.env.GPT_IMAGE_CODEX_DIR = path.join(tmp, "codex");
 
 const sharp = (await import("sharp")).default;
 const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
@@ -23,7 +24,7 @@ const { StdioClientTransport } = await import("@modelcontextprotocol/sdk/client/
 const { config } = await import("../server/config.js");
 const { cleanBaseName, nextFreeName, resolveFolder } = await import("../server/naming.js");
 const { buildCodexPrompt, usageLine, SINGLE_PASS_RULE } = await import("../server/generate.js");
-const { classifyFailure, findNode, installedCodexVersion } = await import("../server/codex.js");
+const { classifyFailure, findCodex, npmInstall, exeInPackage, INSTALLED_MARK } = await import("../server/codex.js");
 const { compareVersions } = await import("../server/codex-updater.js");
 const { resolveReferences, listReferenceImages } = await import("../server/images.js");
 const { makePreview } = await import("../server/preview.js");
@@ -147,10 +148,26 @@ assert.deepEqual(await Promise.all(jobs.map((j) => j.result)), [0, 1, 2]);
 assert.deepEqual(order, ["start0", "end0", "start1", "end1", "start2", "end2"]);
 ok("동시 요청은 한 번에 하나씩 순서대로");
 
-// PC Node·Codex 찾기
-assert.ok(findNode(), "PC Node를 찾아야 함");
-assert.ok(installedCodexVersion(), "Codex CLI 버전을 읽어야 함");
-ok(`PC Node ${findNode()} · Codex ${installedCodexVersion()}`);
+// Codex 찾기: npm 설치본, 받아 둔 것(managed)이 더 새 버전이면 그것, 같은 버전이면 managed
+const npm = npmInstall();
+assert.ok(npm, "이 PC의 npm Codex를 찾아야 함");
+assert.equal(findCodex().source, "npm");
+const fakeManaged = (version, { finished = true } = {}) => {
+  const exe = exeInPackage(path.join(config.codexDir, version, "package"));
+  fs.mkdirSync(path.dirname(exe), { recursive: true });
+  fs.writeFileSync(exe, "");
+  if (finished) fs.writeFileSync(path.join(config.codexDir, version, INSTALLED_MARK), "");
+};
+fakeManaged("9.9.8", { finished: false });
+assert.equal(findCodex().source, "npm", "설치가 끝나지 않은 폴더는 쓰지 않음");
+fakeManaged("9.9.9");
+assert.deepEqual([findCodex().version, findCodex().source], ["9.9.9", "managed"]);
+fs.rmSync(config.codexDir, { recursive: true, force: true });
+fakeManaged(npm.version);
+assert.equal(findCodex().source, "managed");
+fs.rmSync(config.codexDir, { recursive: true, force: true });
+assert.match(findCodex().exe, /codex\.exe$/);
+ok(`Codex 찾기: npm ${npm.version} · 받아 둔 것이 새것이거나 같으면 그것 (Node 불필요)`);
 
 // MCP 서버 연결
 const serverPath = process.argv[2] ?? path.join(root, "launcher", "index.js");

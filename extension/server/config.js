@@ -38,8 +38,13 @@ export const config = {
   outputsDir: path.join(imageRoot, "결과물"),
   referencesDir: path.join(imageRoot, "참고이미지"),
 
-  // Codex 홈 폴더. 생성 이미지는 <codexHome>/generated_images/<세션ID>/ 아래에 생긴다
+  // Codex 홈 폴더(로그인·설정). 생성 이미지는 <codexHome>/generated_images/<세션ID>/ 아래에 생긴다
   codexHome: process.env.CODEX_HOME || path.join(home, ".codex"),
+
+  // 이 확장 프로그램이 직접 받아 두는 Codex 실행 파일 폴더. 확장 프로그램을 업데이트·재설치해도 남는다
+  codexDir:
+    envValue("GPT_IMAGE_CODEX_DIR") ||
+    path.join(process.env.LOCALAPPDATA || path.join(home, "AppData", "Local"), "gpt-image-bridge", "codex"),
 
   // 기본 추론 강도 (도구 호출마다 바꿀 수 있음)
   reasoningEffort: effortValue(),

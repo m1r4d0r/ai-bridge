@@ -8,21 +8,24 @@ PC에 저장하고 대화에 미리보기를 보여 줍니다. API 키가 필요
 - Windows PC
 - Claude 데스크톱 앱
 - ChatGPT 구독 (Codex를 쓸 수 있는 요금제)
-- Node.js — https://nodejs.org 에서 **LTS (24 권장)** 설치. 최소 20.9
+
+Node.js나 npm은 **필요 없습니다.** Codex CLI는 처음 쓸 때 대화에서 받아 설치합니다(약 190MB).
+이미 npm으로 Codex CLI를 설치해 두었다면 그것도 그대로 씁니다.
 
 ## 설치
 
-1. Node.js를 설치합니다 (이미 있으면 건너뜀).
-2. [Releases](https://github.com/m1r4d0r/gpt-image-bridge/releases/latest)에서 `gpt-image-bridge-<버전>.mcpb`를 내려받습니다.
-3. Claude 앱 → **설정 → 데스크톱 앱 → 확장 프로그램 관리**에서
+1. [Releases](https://github.com/m1r4d0r/gpt-image-bridge/releases/latest)에서 `gpt-image-bridge-<버전>.mcpb`를 내려받습니다.
+2. Claude 앱 → **설정 → 데스크톱 앱 → 확장 프로그램 관리**에서
    내려받은 `.mcpb` 파일을 고르고 **설치**를 누릅니다.
    (파일을 확장 프로그램 화면에 끌어다 놓아도 됩니다.)
    - 파일을 더블클릭하면 "연결 프로그램"을 묻는 경우가 있습니다. Microsoft Store판 Claude는 .mcpb 파일 연결을
      등록하지 않기 때문입니다. 그 창은 취소하고 위 방법으로 설치하세요.
-4. Claude 대화에서 **"GPT 이미지 상태 확인해 줘"** 라고 합니다.
-   - Codex CLI가 없으면 Claude가 설치를 제안합니다 → 허용
+   - 예전 버전이 설치돼 있으면 **먼저 제거한 뒤** 설치하세요. 그대로 설치하면 두 개가 나란히 설치될 수 있습니다.
+     (한 번 설치한 뒤의 새 버전은 자동 업데이트로 받으므로 다시 설치할 일이 거의 없습니다.)
+3. Claude 대화에서 **"GPT 이미지 상태 확인해 줘"** 라고 합니다.
+   - Codex CLI가 없으면 Claude가 설치를 제안합니다 → 허용 (1~3분)
    - 로그인이 안 되어 있으면 Claude가 로그인 창을 엽니다 → 브라우저에서 ChatGPT로 로그인
-5. "GPT로 고양이 그려 줘"로 시험합니다.
+4. "GPT로 고양이 그려 줘"로 시험합니다.
 
 ## 업데이트
 
@@ -73,19 +76,23 @@ PC에 저장하고 대화에 미리보기를 보여 줍니다. API 키가 필요
 | 받을 버전 | latest | `latest`(최신) 또는 `1.3.0`처럼 고정 |
 | Codex CLI 자동 업데이트 | 켜짐 | 하루 한 번 확인, 생성이 끝난 뒤 업데이트하고 결과에 알림 |
 
-결과 메시지 마지막 줄에 지금 쓰는 버전(`gpt-image-bridge 1.3.0 · Codex 0.172.0`)이 표시됩니다.
+결과 메시지 마지막 줄에 지금 쓰는 버전(`gpt-image-bridge 1.3.1 · Codex 0.172.0`)이 표시됩니다.
 
 ## 제거
 
 Claude → 설정 → 데스크톱 앱 → 확장 프로그램 관리 → GPT 이미지 → 제거.
-만든 이미지(사진\gpt-images)와 Codex CLI는 지우지 않습니다. 필요 없으면 직접 지우세요
-(Codex CLI 제거: 명령 프롬프트에서 `npm uninstall -g @openai/codex`).
+아래는 지우지 않으니, 필요 없으면 직접 지우세요.
+
+- 만든 이미지: `사진\gpt-images`
+- 확장 프로그램이 받은 Codex CLI: `%LOCALAPPDATA%\gpt-image-bridge` 폴더
+- (npm으로 따로 설치했다면) `npm uninstall -g @openai/codex`
+- ChatGPT 로그인 정보: `%USERPROFILE%\.codex` — Codex 앱과 함께 쓰므로 Codex를 더 안 쓸 때만 지우세요
 
 ## 문제 해결
 
 - **로그인 만료**: "GPT 이미지 로그인해 줘"
 - **사용 한도 초과**: ChatGPT 구독 한도가 풀릴 때까지 기다립니다.
-- **Node.js 없음**: Node.js 설치 후 Claude를 완전히 종료했다가 다시 켭니다.
+- **Codex가 실행되지 않을 때**: `%LOCALAPPDATA%\gpt-image-bridge\codex` 폴더를 지우고 "GPT 이미지 Codex 설치해 줘"
 - 로그 파일: Claude → 설정 → 개발자 → 로그 폴더 열기 → `mcp-server-GPT 이미지 (Codex).log` 비슷한 이름
 
 ---
@@ -109,7 +116,9 @@ cd extension
 npm install
 npm test                                  ← 생성 없이 시험 (몇 초)
 npm run test:update                       ← 자동 업데이트 시험 (가짜 릴리스 서버, 몇 초)
+node test\install-test.js <빈 폴더>         ← npm 없이 Codex 받아 설치 (약 190MB)
 node test\live-test.js <참고 이미지 경로>   ← 실제 한 장 생성 (1분 안팎)
+                                             GPT_IMAGE_CODEX_DIR=<위 폴더>로 하면 받은 Codex로 생성
 ```
 
 ### 새 버전 내기
