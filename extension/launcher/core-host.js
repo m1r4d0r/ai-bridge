@@ -114,9 +114,8 @@ export class CoreHost {
         this.pending = { dir: r.dir, version: r.version, source: r.status === "use_bundled" ? "bundled" : "update" };
         const swap = await this.trySwap();
         if (!swap) return `새 버전 ${r.version}을(를) 받았습니다. 진행 중인 작업이 끝나면 바로 적용합니다.`;
-        return swap.ok
-          ? `기능을 ${swap.from} → ${swap.to}(으)로 업데이트했습니다.`
-          : `새 버전 ${r.version}을(를) 받았지만 적용하지 못했습니다.`;
+        // 교체 결과는 trySwap이 알림으로 남겼으니, 이 응답에서는 그 알림만 보이게 한다.
+        return swap.ok ? "" : `새 버전 ${r.version}을(를) 받았지만 적용하지 못했습니다.`;
       }
       default:
         return `알 수 없는 결과: ${r.status}`;
