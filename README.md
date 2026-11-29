@@ -9,6 +9,11 @@ Claude 데스크톱 앱의 대화에서 내 **ChatGPT·Google 구독 로그인**
 
 API 키가 필요 없고, Node.js도 필요 없습니다.
 
+<p align="center">
+  <a href="https://youtu.be/qGx34vkgqyc"><img src="https://img.youtube.com/vi/qGx34vkgqyc/hqdefault.jpg" width="480" alt="AI 브리지 소개 영상"></a><br>
+  ▶ <a href="https://youtu.be/qGx34vkgqyc">소개 영상 보기 (YouTube)</a>
+</p>
+
 ## 어디서 쓸 수 있나
 
 Claude Code 안에서 Codex·Gemini CLI를 부르는 스킬은 이미 여럿 있습니다. AI 브리지는 PC에 로컬 MCP로 설치되어, Claude Code가 아닌 **일반 대화**에서도 쓸 수 있게 만들었습니다.
