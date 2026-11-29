@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.gif" width="480" alt="AI 브리지 로고"></p>
+
 # AI 브리지 (GPT·Gemini) — Claude 데스크톱 확장 프로그램
 
 Claude 데스크톱 앱의 대화에서 내 **ChatGPT·Google 구독 로그인**으로
@@ -145,7 +147,7 @@ node test\live-test.js <참고 이미지 경로>      ← 실제 계정으로 GP
 
 1. 세 파일의 `version`을 같은 값으로 올립니다: `extension\manifest.json`, `extension\package.json`, `extension\core.json`
    - `launcher\`나 패키지(dependencies)를 바꿨다면 `core.json`의 `runtime`과 `launcher\self-update.js`의 `RUNTIME`을 함께 1 올립니다 (사용자는 새 `.mcpb` 재설치).
-2. 시험 후 빌드: `node scripts\build.mjs` → `dist\release-<버전>\`에 파일 5개 (1.x 사용자에게 재설치를 안내하는 예전 이름 사본 포함)
+2. 시험 후 빌드: `node scripts\build.mjs` → `dist\release-<버전>\`에 파일 3개 (.mcpb, core zip, .sha256)
 3. 커밋·push 후 릴리스: `gh release create v<버전> dist\release-<버전>\* --title <버전> --notes "…"` (태그는 반드시 `v`로 시작)
 
 릴리스를 올리는 GitHub 계정은 모든 사용자 PC로 코드를 보낼 수 있으므로 2단계 인증을 켜 두세요.
