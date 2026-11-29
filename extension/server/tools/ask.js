@@ -4,13 +4,18 @@ import path from "node:path";
 import { z } from "zod";
 import { config, EFFORT_LEVELS, ENGINE_IDS } from "../config.js";
 import { askAll } from "../jobs/ask.js";
+import { startJob, waitFor } from "../jobs/registry.js";
 import { appendReport } from "../record.js";
+import { askResult, pendingResult } from "./results.js";
 import { errorResponse, startHeartbeat, text } from "./respond.js";
 
 const ASK_DESCRIPTION = `같은 질문을 GPT(Codex)와 Gemini(Antigravity)에게 동시에 보내 각자의 답을 받아 온다. 사용자의 구독 로그인을 쓴다.
 - 다른 AI들은 이 대화를 모른다. 필요한 배경·조건·원하는 답 형식을 question 안에 모두 적어 보낼 것.
-- 둘 다 읽기 전용으로 실행되어 PC 파일을 건드리지 않는다. 보통 수십 초~2분.
-- 답 원문은 ${config.answersDir}에 md로 저장된다.
+  PC 파일을 보게 하려면 절대 경로를 적는다 (읽기만 가능, 고치지는 못함 — 고친 내용은 답으로 받는다).
+- 보통 GPT 10초~1분, Gemini는 더 걸린다. 최대 wait_sec초(기본 ${config.responseWaitMs / 1000}초)까지 기다리고, 그때까지 다 못 끝나면
+  먼저 끝난 엔진의 답과 작업 번호를 돌려준다 → get_job으로 나머지를 받는다.
+- 긴 코드·문서를 받는 질문은 effort를 medium 이하로 하거나 timeout_sec를 늘린다.
+- 답 원문은 ${config.answersDir}에 md로 저장된다 (모든 엔진이 끝난 뒤).
 - 받은 뒤에는 Claude 자신의 답도 더해 공통점·차이·추천을 정리한 비교 보고서를 대화에 쓰고, save_ai_report로 같은 기록 파일에 붙여 저장한다.`;
 
 export function registerAskTools(server) {
@@ -27,28 +32,36 @@ export function registerAskTools(server) {
         model_gemini: z.string().optional().describe("Gemini 모델 (생략하면 설정값·계정 기본)"),
         account_gpt: z.string().optional().describe("GPT 계정 이름 (생략하면 기본 계정)"),
         account_gemini: z.string().optional().describe("Gemini 계정 이름 (생략하면 기본 계정)"),
-        effort: z.enum(EFFORT_LEVELS).optional().describe("추론 강도 (생략하면 엔진별 설정값)"),
+        effort: z.enum(EFFORT_LEVELS).optional().describe("추론 강도 (생략하면 엔진별 설정값). 코드처럼 긴 답은 high 이상에서 오래 걸린다"),
+        timeout_sec: z.number().min(30).max(1800).optional().describe(`엔진 하나의 제한 시간(초). 생략하면 설정값 ${config.askTimeoutMs / 1000}. 긴 코드·문서를 받을 때 늘린다`),
+        wait_sec: z.number().min(0).max(600).optional().describe(`응답 전에 기다릴 최대 시간(초). 생략하면 ${config.responseWaitMs / 1000}`),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },
     async (args, extra) => {
+      const engines = [...new Set(args.engines?.length ? args.engines : ["gpt", "gemini"])];
+      const job = startJob("ask", `질문(${engines.join("·")}) · ${(args.title || args.question).slice(0, 40)}`, (job) => {
+        job.partial = { engines, answers: {} };
+        return askAll(
+          {
+            question: args.question,
+            engines,
+            title: args.title,
+            effort: args.effort,
+            timeout_sec: args.timeout_sec,
+            requestedAt: job.requestedAt,
+            models: { gpt: args.model_gpt, gemini: args.model_gemini },
+            accounts: { gpt: args.account_gpt, gemini: args.account_gemini },
+          },
+          (answer) => {
+            job.partial.answers[answer.engineId] = answer;
+          },
+        );
+      });
       const stop = startHeartbeat(extra, "답을 기다리는 중");
       try {
-        const r = await askAll({
-          question: args.question,
-          engines: args.engines,
-          title: args.title,
-          effort: args.effort,
-          models: { gpt: args.model_gpt, gemini: args.model_gemini },
-          accounts: { gpt: args.account_gpt, gemini: args.account_gemini },
-        });
-        const blocks = r.answers.map((a) => {
-          const head = `■ ${a.engineLabel}${a.model ? ` (${a.model})` : ""}`;
-          if (a.error) return `${head}\n[실패] ${a.error}`;
-          const meta = [`${(a.durationMs / 1000).toFixed(0)}초`, a.usageText].filter(Boolean).join(" · ");
-          return `${head} — ${meta}\n${a.answer.trim()}`;
-        });
-        return text(`${blocks.join("\n\n")}\n\n기록: ${r.mdPath}\n(비교 보고서를 쓴 뒤 save_ai_report로 이 파일에 붙여 저장하세요.)`);
+        const done = await waitFor(job, (args.wait_sec ?? config.responseWaitMs / 1000) * 1000);
+        return done ? askResult(job) : pendingResult(job);
       } catch (err) {
         return errorResponse(err);
       } finally {

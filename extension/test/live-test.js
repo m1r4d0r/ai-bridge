@@ -1,6 +1,8 @@
 // 실제 계정으로 하는 시험 (사용량을 조금 쓴다, 3~4분).
-// 1) GPT·Gemini 이미지를 동시에 생성 (Gemini는 참고 이미지 포함), 같은 이름이면 _v02
-// 2) ask_ai로 두 엔진에 같은 질문 → save_ai_report로 보고서 붙이기
+// 1) GPT 이미지 + 작은 사본(64·32·16) — 기다리는 시간 안에 끝나 바로 받음, 같은 이름이면 _v02
+// 2) Gemini 이미지(참고 이미지) — 20초만 기다려 작업 번호를 받고 get_job으로 받아 옴
+// 3) ask_ai — 15초만 기다려 먼저 끝난 답을 받고 get_job으로 나머지 → save_ai_report
+// 4) 기록 md에 시각 네 개가 채워졌는지
 // 실행: node test/live-test.js <참고 이미지 경로> [껍데기 launcher/index.js 경로]
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -41,43 +43,53 @@ await client.connect(
 const call = (name, args) => client.callTool({ name, arguments: args }, undefined, { timeout: 10 * 60 * 1000 });
 const textOf = (res) => res.content.filter((c) => c.type === "text").map((c) => c.text).join("\n");
 const indent = (s) => s.split("\n").map((l) => "   " + l).join("\n");
+const jobIdOf = (res) => textOf(res).match(/작업 번호: (\S+)/)?.[1];
+const t0 = Date.now();
+const since = () => `${((Date.now() - t0) / 1000).toFixed(0)}초`;
 
-console.log("1) GPT·Gemini 이미지 동시 생성…");
-const started = Date.now();
-const [gpt, gemini] = await Promise.all([
-  call("generate_image", { engine: "gpt", prompt: "창가에서 낮잠 자는 주황 고양이, 수채화, 1:1", filename: "live_gpt" }),
-  call("generate_image", { engine: "gemini", prompt: "참고 이미지 속 동물을 닮은 통통한 봉제 인형, 1:1", filename: "live_gemini", reference_paths: [`ref${path.extname(reference)}`] }),
+console.log("1·2·3) GPT 이미지, Gemini 이미지, 질문을 동시에 시작…");
+const [gpt, geminiFirst, askFirst] = await Promise.all([
+  call("generate_image", { engine: "gpt", prompt: "세 개의 고리가 맞물린 앱 아이콘, 흰 배경, 1:1", filename: "live_gpt", icon_sizes: [64, 32, 16] }),
+  call("generate_image", { engine: "gemini", prompt: "참고 이미지 속 동물을 닮은 통통한 봉제 인형, 1:1", filename: "live_gemini", reference_paths: [`ref${path.extname(reference)}`], wait_sec: 20 }),
+  call("ask_ai", { question: "포스터 제목을 짓는 좋은 원칙 3가지를 한 문장씩 알려 줘.", title: "포스터 제목 원칙", wait_sec: 15 }),
 ]);
-console.log(`   (둘 다 끝나는 데 ${((Date.now() - started) / 1000).toFixed(0)}초)`);
-for (const [name, res, folder, file] of [
-  ["GPT", gpt, "GPT", "live_gpt_v02"],
-  ["Gemini", gemini, "Gemini", "live_gemini"],
-]) {
-  console.log(`   ■ ${name}\n${indent(textOf(res))}`);
-  assert.ok(!res.isError, `${name} 생성 실패`);
-  const img = res.content.find((c) => c.type === "image");
-  const meta = await sharp(Buffer.from(img.data, "base64")).metadata();
-  assert.ok(meta.format === "jpeg" && Math.max(meta.width, meta.height) <= 1024);
-  const dir = path.join(bridgeRoot, "이미지", folder);
-  const png = fs.readdirSync(dir).find((f) => f.startsWith(file) && /\.(png|jpe?g|webp)$/i.test(f));
-  assert.ok(png, `${name} 결과 파일이 ${dir}에 있어야 함`);
-  assert.ok(fs.existsSync(path.join(dir, `${file}.md`)), `${name} 기록 md`);
-  assert.match(textOf(res), /토큰: 입력 \d+/);
-  assert.match(textOf(res), /AI 브리지 \d+\.\d+\.\d+ · Codex .* · Antigravity /);
+
+console.log(`■ GPT (${since()})\n${indent(textOf(gpt))}`);
+assert.ok(!gpt.isError, "GPT 생성 실패");
+const images = gpt.content.filter((c) => c.type === "image");
+assert.equal(images.length, 4, "미리보기 1장 + 작은 사본 3장");
+for (const s of [64, 32, 16]) {
+  const p = path.join(bridgeRoot, "이미지", "GPT", `live_gpt_v02_${s}px.png`);
+  assert.equal((await sharp(p).metadata()).width, s);
 }
+const gptMd = fs.readFileSync(path.join(bridgeRoot, "이미지", "GPT", "live_gpt_v02.md"), "utf8");
+assert.match(gptMd, /- 요청 받음: .*\n- 엔진 시작: .*\n- 엔진 끝: .*\n- 결과 반환: .*요청부터/);
 assert.equal(fs.readFileSync(path.join(bridgeRoot, "이미지", "GPT", "live_gpt.png"), "utf8"), "placeholder", "기존 파일은 그대로");
 
-console.log("2) 두 AI에게 질문…");
-const ask = await call("ask_ai", { question: "포스터 제목을 짓는 좋은 원칙 3가지를 한 문장씩 알려 줘.", title: "포스터 제목 원칙" });
-const askText = textOf(ask);
-console.log(indent(askText));
-assert.ok(!ask.isError);
+console.log(`■ Gemini 첫 응답 (${since()})\n${indent(textOf(geminiFirst))}`);
+const gemJob = jobIdOf(geminiFirst);
+assert.ok(gemJob, "Gemini는 20초 안에 안 끝나 작업 번호를 돌려줘야 함");
+
+console.log(`■ 질문 첫 응답 (${since()})\n${indent(textOf(askFirst))}`);
+const askJob = jobIdOf(askFirst);
+let askFinal = askFirst;
+if (askJob) {
+  askFinal = await call("get_job", { job_id: askJob, wait_sec: 200 });
+  console.log(`■ 질문 get_job (${since()})\n${indent(textOf(askFinal))}`);
+}
+const askText = textOf(askFinal);
 assert.match(askText, /■ GPT \(Codex\)[\s\S]*■ Gemini \(Antigravity\)/);
 assert.doesNotMatch(askText, /\[실패\]/);
 const record = askText.match(/기록: (.+\.md)/)[1].trim();
-const saved = await call("save_ai_report", { record_path: record, report: "두 답 모두 간결성을 첫째로 꼽음." });
-assert.ok(!saved.isError, textOf(saved));
-assert.match(fs.readFileSync(record, "utf8"), /## Claude 비교 보고서\n\n두 답 모두/);
+assert.ok(!(await call("save_ai_report", { record_path: record, report: "두 답 모두 간결성을 첫째로 꼽음." })).isError);
+assert.match(fs.readFileSync(record, "utf8"), /결과 반환: .*요청부터[\s\S]*실제 \d\d:\d\d:\d\d → [\s\S]*## Claude 비교 보고서/);
+
+let gemini = await call("get_job", { job_id: gemJob, wait_sec: 300 });
+while (jobIdOf(gemini) && textOf(gemini).includes("진행 중")) gemini = await call("get_job", { job_id: gemJob, wait_sec: 300 });
+console.log(`■ Gemini get_job (${since()})\n${indent(textOf(gemini))}`);
+assert.ok(!gemini.isError, "Gemini 생성 실패");
+assert.ok(fs.existsSync(path.join(bridgeRoot, "이미지", "Gemini", "live_gemini.png")));
+assert.match(fs.readFileSync(path.join(bridgeRoot, "이미지", "Gemini", "live_gemini.md"), "utf8"), /- 결과 반환: .*요청부터/);
 
 await client.close();
-console.log(`\n실전 시험 통과 · 결과 폴더: ${bridgeRoot}`);
+console.log(`\n실전 시험 통과 (${since()}) · 결과 폴더: ${bridgeRoot}`);

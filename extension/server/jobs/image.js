@@ -8,7 +8,7 @@ import { getEngine } from "../engines/index.js";
 import { removePath } from "../engines/common.js";
 import { resolveReferences } from "../images.js";
 import { cleanBaseName, nextFreeName, resolveImageFolder, timeStamp } from "../naming.js";
-import { makePreview } from "../preview.js";
+import { makePreview, saveSmallCopies } from "../preview.js";
 import { writeImageRecord } from "../record.js";
 import { versionLine } from "../version.js";
 
@@ -19,13 +19,16 @@ export function newWorkDir(now = new Date()) {
 }
 
 /**
- * args: { engine, prompt, filename, folder, reference_paths, model, effort, allow_redraw }
- * 반환: { engine, saved: [{ path, width, height, preview }], mdPath, durationMs, model, effort, usageText, renamed }
+ * args: { engine, prompt, filename, folder, reference_paths, model, effort, allow_redraw, account,
+ *         timeout_sec, icon_sizes, requestedAt }
+ * 반환: { engine, account, saved: [{ path, width, height, preview, smalls }], mdPath, durationMs, model, effort,
+ *         usageText, renamed, timing: { requestedAt, engineStart, engineEnd } }
  */
 export async function generateImage(args) {
   const engine = getEngine(args.engine);
   if (typeof args.prompt !== "string" || !args.prompt.trim()) throw new Error("prompt가 비어 있습니다.");
   const now = new Date();
+  const timing = { requestedAt: args.requestedAt ?? now, engineStart: now, engineEnd: null };
   const settings = config.engines[engine.id];
   const model = args.model || settings.model || null;
   const effort = args.effort || settings.effort;
@@ -33,6 +36,7 @@ export async function generateImage(args) {
   const references = resolveReferences(args.reference_paths ?? []);
   const outDir = resolveImageFolder(engine.folder, args.folder);
   const requestedBase = cleanBaseName(args.filename, engine.filePrefix, now);
+  const timeoutMs = args.timeout_sec ? Math.min(1800, Math.max(30, args.timeout_sec)) * 1000 : config.imageTimeoutMs;
   fs.mkdirSync(outDir, { recursive: true });
 
   const workDir = newWorkDir(now);
@@ -45,8 +49,9 @@ export async function generateImage(args) {
       effort,
       allowRedraw: Boolean(args.allow_redraw),
       account,
-      timeoutMs: config.imageTimeoutMs,
+      timeoutMs,
     });
+    timing.engineEnd = new Date();
 
     // 이름은 저장 직전에 정해, 실행 중 같은 이름 파일이 생겨도 덮어쓰지 않는다.
     const firstBase = nextFreeName(outDir, requestedBase);
@@ -56,7 +61,8 @@ export async function generateImage(args) {
       const dest = path.join(outDir, base + path.extname(file).toLowerCase());
       fs.copyFileSync(file, dest, fs.constants.COPYFILE_EXCL);
       const preview = await makePreview(dest);
-      saved.push({ path: dest, width: preview.width, height: preview.height, preview });
+      const smalls = args.icon_sizes?.length ? await saveSmallCopies(dest, args.icon_sizes) : [];
+      saved.push({ path: dest, width: preview.width, height: preview.height, preview, smalls });
     }
 
     const mdPath = path.join(outDir, `${firstBase}.md`);
@@ -75,6 +81,7 @@ export async function generateImage(args) {
       messages: r.messages,
       usageText: r.usageText,
       versions: await versionLine(),
+      timing,
     });
 
     return {
@@ -86,6 +93,7 @@ export async function generateImage(args) {
       model,
       effort,
       usageText: r.usageText,
+      timing,
       renamed: firstBase !== requestedBase ? { from: requestedBase, to: firstBase } : null,
     };
   } finally {

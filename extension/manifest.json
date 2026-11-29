@@ -3,11 +3,17 @@
   "manifest_version": "0.3",
   "name": "ai-bridge",
   "display_name": "AI 브리지 (GPT·Gemini)",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "ChatGPT·Google 구독 로그인으로 GPT·Gemini 이미지를 만들고, 같은 질문을 여러 AI에게 물어 비교합니다. API 키가 필요 없습니다.",
   "long_description": "PC의 Codex CLI(ChatGPT 로그인)와 Antigravity CLI(Google 로그인)를 Claude에서 씁니다.\n\n- 이미지 생성: \"GPT로 그려 줘\"(ChatGPT 유료 구독) / \"제미나이로 그려 줘\"(Google 계정, 무료도 가능)\n- 다른 AI에게 묻기: 같은 질문을 GPT·Gemini에 보내고 Claude가 비교 보고서를 씁니다.\n- 결과는 문서\\AI 브리지 폴더(이미지\\GPT, 이미지\\Gemini, 참고이미지, 질문답변)에 남습니다.\n- 처음 쓸 때 대화에서 \"AI 브리지 상태 확인해 줘\"라고 하면 엔진 설치와 브라우저 로그인을 안내합니다. Node.js는 필요 없습니다.\n- 새 버전은 GitHub 릴리스(https://github.com/m1r4d0r/ai-bridge/releases)에서 자동으로 받아 적용합니다.",
-  "author": { "name": "m1r4d0r", "url": "https://github.com/m1r4d0r" },
-  "repository": { "type": "git", "url": "https://github.com/m1r4d0r/ai-bridge" },
+  "author": {
+    "name": "m1r4d0r",
+    "url": "https://github.com/m1r4d0r"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/m1r4d0r/ai-bridge"
+  },
   "homepage": "https://github.com/m1r4d0r/ai-bridge",
   "icon": "icon.png",
   "server": {
@@ -15,7 +21,9 @@
     "entry_point": "launcher/index.js",
     "mcp_config": {
       "command": "node",
-      "args": ["${__dirname}/launcher/index.js"],
+      "args": [
+        "${__dirname}/launcher/index.js"
+      ],
       "env": {
         "AI_BRIDGE_ROOT": "${user_config.root}",
         "AI_BRIDGE_IMAGE": "${user_config.image_enabled}",
@@ -29,18 +37,44 @@
         "AI_BRIDGE_ASK_TIMEOUT_SEC": "${user_config.ask_timeout_sec}",
         "AI_BRIDGE_AUTO_UPDATE": "${user_config.auto_update}",
         "AI_BRIDGE_UPDATE_VERSION": "${user_config.update_version}",
-        "AI_BRIDGE_AUTO_UPDATE_CLI": "${user_config.auto_update_cli}"
+        "AI_BRIDGE_AUTO_UPDATE_CLI": "${user_config.auto_update_cli}",
+        "AI_BRIDGE_WAIT_SEC": "${user_config.response_wait_sec}"
       }
     }
   },
   "tools": [
-    { "name": "generate_image", "description": "GPT 또는 Gemini로 이미지를 만들어 PC에 저장하고 미리보기를 돌려줍니다." },
-    { "name": "save_clipboard_image", "description": "클립보드 이미지를 참고이미지 폴더에 저장합니다." },
-    { "name": "list_reference_images", "description": "참고이미지 폴더의 이미지 목록을 보여 줍니다." },
-    { "name": "ask_ai", "description": "같은 질문을 GPT·Gemini에 보내 답을 모읍니다." },
-    { "name": "save_ai_report", "description": "Claude의 비교 보고서를 질문 기록에 붙여 저장합니다." },
-    { "name": "ai_status", "description": "버전·업데이트·엔진 로그인·모델·폴더·설정 상태를 보여 줍니다." },
-    { "name": "ai_setup", "description": "엔진 설치·업데이트·브라우저 로그인, 확장 프로그램 업데이트 확인을 합니다." }
+    {
+      "name": "generate_image",
+      "description": "GPT 또는 Gemini로 이미지를 만들어 PC에 저장하고 미리보기를 돌려줍니다."
+    },
+    {
+      "name": "save_clipboard_image",
+      "description": "클립보드 이미지를 참고이미지 폴더에 저장합니다."
+    },
+    {
+      "name": "list_reference_images",
+      "description": "참고이미지 폴더의 이미지 목록을 보여 줍니다."
+    },
+    {
+      "name": "ask_ai",
+      "description": "같은 질문을 GPT·Gemini에 보내 답을 모읍니다."
+    },
+    {
+      "name": "save_ai_report",
+      "description": "Claude의 비교 보고서를 질문 기록에 붙여 저장합니다."
+    },
+    {
+      "name": "get_job",
+      "description": "시간 안에 안 끝난 생성·질문의 결과를 작업 번호로 받아 옵니다."
+    },
+    {
+      "name": "ai_status",
+      "description": "버전·업데이트·엔진 로그인·모델·폴더·설정 상태를 보여 줍니다."
+    },
+    {
+      "name": "ai_setup",
+      "description": "엔진 설치·업데이트·브라우저 로그인, 확장 프로그램 업데이트 확인을 합니다."
+    }
   ],
   "user_config": {
     "root": {
@@ -116,6 +150,15 @@
       "max": 900,
       "required": false
     },
+    "response_wait_sec": {
+      "type": "number",
+      "title": "응답 기다리는 시간(초)",
+      "description": "생성·질문이 이 시간 안에 안 끝나면 작업 번호를 먼저 돌려주고, Claude가 get_job으로 받아 갑니다. Claude 쪽 대기 한도(약 140초)보다 짧게 두세요.",
+      "default": 100,
+      "min": 10,
+      "max": 600,
+      "required": false
+    },
     "auto_update": {
       "type": "boolean",
       "title": "확장 프로그램 자동 업데이트",
@@ -139,9 +182,21 @@
     }
   },
   "compatibility": {
-    "platforms": ["win32"],
-    "runtimes": { "node": ">=20.9.0" }
+    "platforms": [
+      "win32"
+    ],
+    "runtimes": {
+      "node": ">=20.9.0"
+    }
   },
-  "keywords": ["gpt", "gemini", "image", "codex", "antigravity", "chatgpt", "이미지"],
+  "keywords": [
+    "gpt",
+    "gemini",
+    "image",
+    "codex",
+    "antigravity",
+    "chatgpt",
+    "이미지"
+  ],
   "license": "MIT"
 }

@@ -4,6 +4,7 @@ import { config } from "./config.js";
 import { isIdle } from "./queue.js";
 import { registerAskTools } from "./tools/ask.js";
 import { registerImageTools } from "./tools/image.js";
+import { registerJobTools } from "./tools/jobs.js";
 import { registerReferenceTools } from "./tools/references.js";
 import { registerSetupTools } from "./tools/setup.js";
 
@@ -24,6 +25,7 @@ export function createCore(ctx) {
     registerReferenceTools(collector);
   }
   if (config.askEnabled) registerAskTools(collector);
+  if (config.imageEnabled || config.askEnabled) registerJobTools(collector);
   registerSetupTools(collector, ctx);
   return { version: config.version, tools, isIdle };
 }

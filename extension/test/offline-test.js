@@ -189,6 +189,52 @@ const ansText = fs.readFileSync(ansMd, "utf8");
 assert.match(ansText, /## GPT \(Codex\)[\s\S]*답 A[\s\S]*## Gemini \(Antigravity\)[\s\S]*> 실패: 로그인 필요[\s\S]*## Claude 비교 보고서\n\n비교 결과/);
 ok("기록 md: 이미지(엔진·모델), 질문답변(엔진별 답·실패), 비교 보고서 붙이기");
 
+// 시각 기록과 결과 반환 시각 채우기
+const { markReturned } = await import("../server/record.js");
+const t0 = new Date(2026, 10, 29, 17, 43, 12);
+const timedMd = path.join(tmp, "timed.md");
+writeImageRecord(timedMd, {
+  baseName: "timed", createdAt: t0, durationMs: 1000, engineLabel: "GPT (Codex)", effort: "high", prompt: "p", enginePrompt: "p",
+  references: [], saved: [{ path: path.join(tmp, "timed.png"), width: 1, height: 1, smalls: [{ path: path.join(tmp, "timed_32px.png") }] }], messages: [],
+  timing: { requestedAt: t0, engineStart: new Date(t0.getTime() + 2000), engineEnd: new Date(t0.getTime() + 62000) },
+});
+markReturned(timedMd, t0, new Date(t0.getTime() + 70000));
+markReturned(timedMd, t0, new Date(t0.getTime() + 99000));
+const timed = fs.readFileSync(timedMd, "utf8");
+assert.ok(
+  timed.includes(
+    "- 요청 받음: 17:43:12\n- 엔진 시작: 17:43:14 (+2.0초)\n- 엔진 끝: 17:44:14 (+60.0초)\n- 결과 반환: 17:44:22 (요청부터 70.0초)",
+  ),
+  timed,
+);
+assert.ok(timed.includes("작은 사본: timed_32px.png"));
+ok("기록 md: 시각 네 개(요청·엔진 시작·엔진 끝·결과 반환), 반환 시각은 한 번만");
+
+// 작업 번호: 기다리다 안 되면 진행 중, 나중에 결과
+const reg = await import("../server/jobs/registry.js");
+let finish;
+const slow = reg.startJob("ask", "느린 작업", (job) => { job.partial = { engines: ["gpt", "gemini"], answers: { gpt: { engineLabel: "GPT", effort: "low", answer: "먼저 끝남", durationMs: 1000 } } }; return new Promise((r) => (finish = r)); });
+assert.equal(await reg.waitFor(slow, 50), false);
+assert.equal(reg.getJob(slow.id), slow);
+const { pendingResult } = await import("../server/tools/results.js");
+const pend = pendingResult(slow).content[0].text;
+assert.match(pend, new RegExp(`작업 번호: ${slow.id}`));
+assert.match(pend, /먼저 끝남[\s\S]*기다리는 엔진: gemini/);
+finish({ ok: 1 });
+assert.equal(await reg.waitFor(slow, 1000), true);
+assert.equal(slow.status, "done");
+const bad = reg.startJob("image", "실패 작업", async () => { throw new Error("boom"); });
+assert.equal(await reg.waitFor(bad, 1000), true);
+assert.equal(bad.status, "failed");
+ok("작업 번호: 시간 안에 안 끝나면 번호와 먼저 끝난 답, 나중에 결과·실패 받기");
+
+// 작은 사본
+const { saveSmallCopies } = await import("../server/preview.js");
+const smalls = await saveSmallCopies(path.join(tmp, "big.png"), [16, 64, 32, 999]);
+assert.deepEqual(smalls.map((s) => s.size), [64, 32, 16]);
+for (const s of smalls) assert.deepEqual([(await sharp(s.path).metadata()).width, path.basename(s.path)], [s.size, `big_${s.size}px.png`]);
+ok("작은 사본: 64·32·16px, 이상한 크기는 무시");
+
 // 대기열: 같은 엔진은 하나씩, 다른 엔진은 동시에
 const order = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -226,13 +272,15 @@ let client = await connect();
 const { tools } = await client.listTools();
 assert.deepEqual(
   tools.map((t) => t.name).sort(),
-  ["ai_setup", "ai_status", "ask_ai", "generate_image", "list_reference_images", "save_ai_report", "save_clipboard_image"],
+  ["ai_setup", "ai_status", "ask_ai", "generate_image", "get_job", "list_reference_images", "save_ai_report", "save_clipboard_image"],
 );
 const gen = tools.find((t) => t.name === "generate_image");
 assert.deepEqual(gen.inputSchema.properties.engine.enum, ["gpt", "gemini"]);
 assert.deepEqual(gen.inputSchema.properties.effort.enum, ["low", "medium", "high", "xhigh", "max", "ultra"]);
 assert.equal(gen.inputSchema.properties.account.type, "string");
-ok("서버 연결·도구 7개·엔진 선택");
+assert.equal(gen.inputSchema.properties.wait_sec.type, "number");
+assert.equal(gen.inputSchema.properties.icon_sizes.type, "array");
+ok("서버 연결·도구 8개·엔진 선택·작업 번호 입력");
 
 const call = async (name, args = {}) => (await client.callTool({ name, arguments: args })).content.map((c) => c.text ?? "").join("\n");
 assert.match(await call("list_reference_images"), /ref\.png/);
@@ -259,11 +307,11 @@ await client.close();
 client = await connect({ AI_BRIDGE_ASK: "false" });
 assert.deepEqual(
   (await client.listTools()).tools.map((t) => t.name).sort(),
-  ["ai_setup", "ai_status", "generate_image", "list_reference_images", "save_clipboard_image"],
+  ["ai_setup", "ai_status", "generate_image", "get_job", "list_reference_images", "save_clipboard_image"],
 );
 await client.close();
 client = await connect({ AI_BRIDGE_IMAGE: "false" });
-assert.deepEqual((await client.listTools()).tools.map((t) => t.name).sort(), ["ai_setup", "ai_status", "ask_ai", "save_ai_report"]);
+assert.deepEqual((await client.listTools()).tools.map((t) => t.name).sort(), ["ai_setup", "ai_status", "ask_ai", "get_job", "save_ai_report"]);
 await client.close();
 ok("설정에서 끈 기능의 도구는 보이지 않음");
 

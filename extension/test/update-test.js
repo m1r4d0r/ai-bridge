@@ -122,9 +122,9 @@ const status = await callText(client, "ai_status");
 assert.match(status, /지금 쓰는 기능: 9\.9\.9 \(GitHub에서 받은 업데이트\)/);
 await sleep(300);
 assert.ok(client.listChangedCount > before, "도구 목록 변경 알림이 와야 함");
-assert.equal((await client.listTools()).tools.length, 7);
+assert.equal((await client.listTools()).tools.length, 8);
 assert.match(await callText(client, "ai_setup", { action: "check_update" }), /최신 상태/);
-ok("새 버전 9.9.9를 받자마자 교체, 도구 목록 변경 알림, 도구 7개 유지");
+ok("새 버전 9.9.9를 받자마자 교체, 도구 목록 변경 알림, 도구 8개 유지");
 await client.close();
 
 client = await connect();

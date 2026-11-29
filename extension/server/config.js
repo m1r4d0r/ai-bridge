@@ -83,6 +83,8 @@ export const config = {
 
   imageTimeoutMs: seconds("AI_BRIDGE_IMAGE_TIMEOUT_SEC", 400, 60, 1200),
   askTimeoutMs: seconds("AI_BRIDGE_ASK_TIMEOUT_SEC", 180, 30, 900),
+  // 도구가 응답 전에 기다리는 최대 시간. Claude 쪽 대기 한도(약 140초)보다 짧게 두고, 넘으면 작업 번호를 돌려준다
+  responseWaitMs: seconds("AI_BRIDGE_WAIT_SEC", 100, 10, 600),
   autoUpdateCli: flag("AI_BRIDGE_AUTO_UPDATE_CLI"),
 
   previewMaxSide: 1024,
