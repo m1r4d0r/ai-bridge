@@ -1,4 +1,5 @@
 // 도구 generate_image: GPT(Codex)·Gemini(Antigravity)로 이미지 생성. 여러 엔진이면 동시에 시작하고 먼저 완성된 것부터 돌려준다.
+import path from "node:path";
 import { z } from "zod";
 import { config, EFFORT_LEVELS, ENGINE_IDS } from "../config.js";
 import { scheduleCliUpdates } from "../cli-updater.js";
@@ -17,7 +18,7 @@ const DESCRIPTION = `이미지를 생성해 PC에 저장하고 대화용 미리�
 - 받은 그림은 도구 결과 안에만 보여 모바일 앱에서는 안 보인다 → 파일 첨부 도구(SendUserFile, present_files 등)가 있으면 저장된 파일을 답장에 첨부해 보여 준다.
 - prompt는 고치지 않고 그대로 엔진에 넘어간다. 장면·스타일·화면비(예: 16:9, 1:1, 세로 9:16)·글자 내용을 프롬프트 안에 모두 적을 것.
 - 기본은 한 번만 그리고 다시 고쳐 그리지 않는다. 사용자가 "마음에 들 때까지 다듬어 줘"처럼 원할 때만 allow_redraw: true.
-- 결과는 ${config.imagesDir}\\<GPT|Gemini> 폴더에 원본과 같은 이름의 .md 기록(프롬프트·시각·토큰)으로 남는다. 같은 이름이 있으면 _v02, _v03….
+- 결과는 ${path.join(config.imagesDir, "<GPT|Gemini>")} 폴더에 원본과 같은 이름의 .md 기록(프롬프트·시각·토큰)으로 남는다. 같은 이름이 있으면 _v02, _v03….
 - 아이콘·로고 작업이면 icon_sizes: [64, 32, 16]으로 작은 사본을 함께 저장·표시해 작은 크기에서 읽히는지 확인할 수 있다.
 - 대화에서 중단해도 이미 시작된 생성은 끝까지 진행돼 결과 폴더에 저장된다.
 - 참고 이미지: reference_paths에 PC의 절대 경로나, 참고이미지 폴더(${config.referencesDir}) 안의 파일 이름(최대 ${config.maxReferences}장).

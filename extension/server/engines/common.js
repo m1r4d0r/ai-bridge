@@ -5,6 +5,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { SPAWN_GROUP, killTree } from "../platform.js";
+
+export { killTree };
 
 /** 실패 종류: not_installed | not_logged_in | login | quota | plan | timeout | no_image | engine_error */
 export class EngineError extends Error {
@@ -45,7 +48,7 @@ export function compareVersions(a, b) {
 export function runProcess(exe, args, { cwd, env = process.env, input, timeoutMs = 0, onLine } = {}) {
   return new Promise((resolve, reject) => {
     const started = Date.now();
-    const child = spawn(exe, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+    const child = spawn(exe, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"], ...SPAWN_GROUP });
     let stdout = "";
     let stderr = "";
     let buffered = "";
@@ -93,12 +96,6 @@ export function runShort(exe, args, { env = process.env, timeoutMs = 30000, cwd 
   });
 }
 
-/** 하위 프로세스까지 함께 종료한다. */
-export function killTree(pid) {
-  if (!pid) return;
-  execFile("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true }, () => {});
-}
-
 /**
  * url을 dest 파일로 내려받으며 해시를 계산한다. algorithm: "sha512" 등.
  * 반환: { hex, base64 } 해시 값.
@@ -130,8 +127,6 @@ export function removePath(p) {
     console.error(`[ai-bridge] 지우지 못해 다음에 다시 시도: ${p} (${err.code ?? err.message})`);
   }
 }
-
-export const WINDOWS_TAR = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe");
 
 /** 질문에 붙이는 읽기 전용 규칙. */
 export const ANSWER_ONLY_RULE =

@@ -1,10 +1,11 @@
-// GPT 엔진: Codex CLI (ChatGPT 로그인). Node 없이 codex.exe를 직접 실행한다.
+// GPT 엔진: Codex CLI (ChatGPT 로그인). Node 없이 codex 실행 파일(Windows는 codex.exe)을 직접 실행한다.
 // 쓸 수 있는 Codex는 두 곳에서 찾는다:
-//   managed: 이 확장 프로그램이 받아 둔 것 (~/.ai-bridge/codex/<버전>/package/vendor/<triple>/bin/codex.exe)
-//   npm:     사용자가 npm으로 전역 설치한 것 (…\npm\node_modules\@openai\codex)
+//   managed: 이 확장 프로그램이 받아 둔 것 (~/.ai-bridge/codex/<버전>/package/vendor/<triple>/bin/codex[.exe])
+//   npm:     사용자가 npm으로 전역 설치한 것 (…/node_modules/@openai/codex)
 // 둘 다 있으면 버전이 높은 쪽, 같으면 managed를 쓴다.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { DEFAULT_ACCOUNT, gptAccounts, gptHome, requireGptAccount } from "../accounts.js";
 import { config } from "../config.js";
@@ -12,7 +13,6 @@ import { listImages } from "../images.js";
 import {
   ANSWER_ONLY_RULE,
   EngineError,
-  WINDOWS_TAR,
   classifyFailure,
   compareVersions,
   downloadWithHash,
@@ -20,15 +20,23 @@ import {
   runProcess,
   runShort,
 } from "./common.js";
+import { IS_WIN, exeName, extractTarGz } from "../platform.js";
 
 const REGISTRY = "https://registry.npmjs.org/@openai/codex";
 const INSTALLED_MARK = ".installed";
 const managedDir = () => path.join(config.dataDir, "codex");
 
-export const PLATFORM =
-  process.arch === "arm64"
-    ? { suffix: "win32-arm64", triple: "aarch64-pc-windows-msvc" }
-    : { suffix: "win32-x64", triple: "x86_64-pc-windows-msvc" };
+// npm 저장소의 운영체제별 Codex 꾸러미(@openai/codex@<버전>-<suffix>)와 그 안의 폴더 이름
+const PLATFORMS = {
+  "win32-x64": "x86_64-pc-windows-msvc",
+  "win32-arm64": "aarch64-pc-windows-msvc",
+  "darwin-x64": "x86_64-apple-darwin",
+  "darwin-arm64": "aarch64-apple-darwin",
+  "linux-x64": "x86_64-unknown-linux-musl",
+  "linux-arm64": "aarch64-unknown-linux-musl",
+};
+const suffix = `${process.platform}-${process.arch === "arm64" ? "arm64" : "x64"}`;
+export const PLATFORM = { suffix, triple: PLATFORMS[suffix] ?? PLATFORMS["win32-x64"] };
 
 // Codex가 생성 뒤 결과를 다시 보고 고쳐 그리면 시간·토큰이 두 배 가까이 든다. 기본으로 막는다.
 export const SINGLE_PASS_RULE =
@@ -38,7 +46,7 @@ export const SINGLE_PASS_RULE =
 const NO_IMAGE_TOOL = /이미지 생성 도구를 사용할 수 없|image[_ ]gen(eration)? tool.*(not available|unavailable)|OPENAI_API_KEY/i;
 
 export function exeInPackage(packageDir) {
-  return path.join(packageDir, "vendor", PLATFORM.triple, "bin", "codex.exe");
+  return path.join(packageDir, "vendor", PLATFORM.triple, "bin", exeName("codex"));
 }
 
 /** 확장 프로그램이 받아 둔 Codex들 (설치가 끝난 것만, 버전 높은 순). */
@@ -57,8 +65,11 @@ export function managedInstalls() {
 /** npm으로 전역 설치된 Codex. 없으면 null. */
 export function npmInstall() {
   const roots = [];
-  if (process.env.npm_config_prefix) roots.push(path.join(process.env.npm_config_prefix, "node_modules"));
-  if (process.env.APPDATA) roots.push(path.join(process.env.APPDATA, "npm", "node_modules"));
+  // npm 전역 폴더: Windows는 <prefix>\node_modules, macOS·Linux는 <prefix>/lib/node_modules
+  const prefixes = [process.env.npm_config_prefix];
+  if (IS_WIN) prefixes.push(process.env.APPDATA && path.join(process.env.APPDATA, "npm"));
+  else prefixes.push("/usr/local", "/opt/homebrew", "/usr", path.join(os.homedir(), ".npm-global"), path.join(os.homedir(), ".local"));
+  for (const p of prefixes.filter(Boolean)) roots.push(IS_WIN ? path.join(p, "node_modules") : path.join(p, "lib", "node_modules"));
   for (const root of roots) {
     const pkgDir = path.join(root, "@openai", "codex");
     let version;
@@ -76,7 +87,7 @@ export function npmInstall() {
   return null;
 }
 
-/** codex.exe에 넘길 환경: 계정의 로그인 폴더(CODEX_HOME). npm 설치본이면 npm 래퍼(codex.js)가 붙이는 값과 같게 맞춘다. */
+/** codex에 넘길 환경: 계정의 로그인 폴더(CODEX_HOME). npm 설치본이면 npm 래퍼(codex.js)가 붙이는 값과 같게 맞춘다. */
 function codexEnv(codex, home) {
   const env = { ...process.env };
   if (home) env.CODEX_HOME = home;
@@ -188,8 +199,7 @@ const engine = {
         throw new Error("받은 Codex 파일의 무결성 값이 npm 저장소 값과 달라 설치하지 않았습니다.");
       }
       fs.mkdirSync(target, { recursive: true });
-      const unpack = await runShort(WINDOWS_TAR, ["-xzf", tgz, "-C", target], { timeoutMs: 5 * 60 * 1000 });
-      if (!unpack.ok) throw new Error(`압축 풀기 실패: ${unpack.text}`);
+      await extractTarGz(tgz, target);
       const exe = exeInPackage(path.join(target, "package"));
       const check = await runShort(exe, ["--version"], { timeoutMs: 60000 });
       if (!check.ok || !check.text.includes(resolved)) throw new Error(`받은 Codex가 실행되지 않습니다: ${check.text.split("\n")[0]}`);

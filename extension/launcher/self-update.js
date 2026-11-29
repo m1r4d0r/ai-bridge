@@ -218,14 +218,35 @@ async function download(url) {
   return res.arrayBuffer();
 }
 
-/** Windows 기본 tar.exe(bsdtar). PATH의 다른 tar(Git의 GNU tar 등)는 zip과 드라이브 경로를 못 다루므로 절대 경로로 부른다. */
-export const WINDOWS_TAR = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe");
+/**
+ * zip을 풀 수 있는 tar. Windows는 기본 tar.exe(bsdtar)를 절대 경로로 부른다 — PATH의 다른 tar(Git의 GNU tar 등)는 zip과 드라이브 경로를 못 다룬다.
+ * macOS의 /usr/bin/tar도 bsdtar다. Linux의 GNU tar는 zip을 못 풀어서 null (extractZip이 unzip 등을 쓴다).
+ */
+export const ZIP_TAR =
+  process.platform === "win32"
+    ? path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe")
+    : process.platform === "darwin"
+      ? "/usr/bin/tar"
+      : null;
 
-function extractZip(zipPath, dest) {
-  return new Promise((resolve, reject) => {
-    execFile(WINDOWS_TAR, ["-xf", zipPath, "-C", dest], { windowsHide: true }, (err, _out, stderr) => {
-      if (err) reject(new Error(`압축 풀기 실패: ${stderr || err.message}`));
-      else resolve();
-    });
-  });
+const runOk = (exe, args) =>
+  new Promise((resolve) =>
+    execFile(exe, args, { windowsHide: true }, (err, _out, stderr) => resolve(err ? `${exe}: ${stderr || err.message}` : null)),
+  );
+
+/** zip을 dest에 푼다. Linux는 unzip → bsdtar → python3 순으로 있는 것을 쓴다. */
+async function extractZip(zipPath, dest) {
+  const tries = ZIP_TAR
+    ? [[ZIP_TAR, ["-xf", zipPath, "-C", dest]]]
+    : [
+        ["unzip", ["-o", "-q", zipPath, "-d", dest]],
+        ["bsdtar", ["-xf", zipPath, "-C", dest]],
+        ["python3", ["-c", "import sys,zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])", zipPath, dest]],
+      ];
+  let last = "";
+  for (const [exe, args] of tries) {
+    last = await runOk(exe, args);
+    if (!last) return;
+  }
+  throw new Error(`압축 풀기 실패: ${last}`);
 }

@@ -1,8 +1,53 @@
-// Windows 클립보드의 이미지를 PNG 파일로 저장한다.
-// 이미지 자체가 복사돼 있으면 PNG로 저장하고, 탐색기에서 이미지 파일을 복사했으면 그 파일을 복사해 온다.
+// 클립보드의 이미지를 PNG 파일로 저장한다.
+// Windows: 이미지 자체가 복사돼 있으면 PNG로 저장하고, 탐색기에서 이미지 파일을 복사했으면 그 파일을 복사해 온다.
+// macOS(osascript)·Linux(wl-paste 또는 xclip): 복사된 이미지만 PNG로 저장한다.
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { IS_MAC, IS_WIN } from "./platform.js";
+
+const MAC_SCRIPT = `
+on run argv
+  try
+    set png to the clipboard as «class PNGf»
+  on error
+    return "none"
+  end try
+  set f to open for access (POSIX file (item 1 of argv)) with write permission
+  set eof f to 0
+  write png to f
+  close access f
+  return "image"
+end run`;
+
+/** 명령 결과(표준 출력)를 Buffer로 받는다. 실패하면 null. */
+const capture = (cmd, args) =>
+  new Promise((resolve) =>
+    execFile(cmd, args, { encoding: "buffer", timeout: 20000, maxBuffer: 200 * 1024 * 1024 }, (err, stdout) =>
+      resolve(err ? null : stdout),
+    ),
+  );
+
+async function saveClipboardImageUnix(destPath) {
+  if (IS_MAC) {
+    const out = await capture("/usr/bin/osascript", ["-e", MAC_SCRIPT, destPath]);
+    if (out === null) throw new Error("클립보드를 읽지 못했습니다 (osascript 실패).");
+    return String(out).trim() === "image" ? { kind: "image", path: destPath } : { kind: "none" };
+  }
+  // Linux: Wayland면 wl-paste, X11이면 xclip
+  const tries = [
+    ["wl-paste", ["--no-newline", "--type", "image/png"]],
+    ["xclip", ["-selection", "clipboard", "-t", "image/png", "-o"]],
+  ];
+  for (const [cmd, args] of tries) {
+    const png = await capture(cmd, args);
+    if (png?.length > 8 && png.subarray(1, 4).toString() === "PNG") {
+      fs.writeFileSync(destPath, png);
+      return { kind: "image", path: destPath };
+    }
+  }
+  return { kind: "none" };
+}
 
 const SCRIPT = `
 $ErrorActionPreference = 'Stop'
@@ -26,6 +71,7 @@ if ([Windows.Forms.Clipboard]::ContainsImage()) {
  */
 export function saveClipboardImage(destPath) {
   fs.mkdirSync(path.dirname(destPath), { recursive: true });
+  if (!IS_WIN) return saveClipboardImageUnix(destPath);
   return new Promise((resolve, reject) => {
     execFile(
       "powershell.exe",

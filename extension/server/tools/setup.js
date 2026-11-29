@@ -1,4 +1,5 @@
 // 도구 ai_status, ai_setup: 상태 확인, 엔진 설치·업데이트·로그인, 확장 프로그램 업데이트 확인.
+import path from "node:path";
 import { z } from "zod";
 import { DEFAULT_ACCOUNT, accountExists, accountName, defaultAccount, removeAccount, setDefaultAccount } from "../accounts.js";
 import { config, ENGINE_IDS } from "../config.js";
@@ -139,7 +140,7 @@ async function statusReport(ctx) {
     `- 기본 이미지 엔진: ${config.defaultEngine}`,
     ...engineBlocks.flat(),
     "■ 폴더",
-    `- 이미지: ${config.imagesDir}\\GPT, \\Gemini`,
+    `- 이미지: ${path.join(config.imagesDir, "GPT")}, ${path.sep}Gemini`,
     `- 참고이미지: ${config.referencesDir}`,
     `- 질문답변: ${config.answersDir}`,
     `- 프로그램 파일: ${config.dataDir}`,

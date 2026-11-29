@@ -1,5 +1,6 @@
 // Gemini 엔진: Google Antigravity CLI(agy, Google 계정 로그인). 이미지는 Nano Banana 2로 그려진다.
-// 로그인은 Windows 자격 증명 관리자의 항목 gemini:antigravity 하나에 저장된다.
+// 로그인은 운영체제의 로그인 보관함 항목 하나(서비스 gemini, 계정 antigravity)에 저장된다:
+// Windows 자격 증명 관리자 gemini:antigravity, macOS 키체인, Linux Secret Service.
 // 로그인 안 된 상태로 agy -p를 실행하면 브라우저 로그인을 멋대로 띄우므로, 실행 전에 항목이 있는지 먼저 본다.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -7,6 +8,7 @@ import path from "node:path";
 import readline from "node:readline";
 import {
   DEFAULT_ACCOUNT,
+  GEMINI_MAIN,
   acquireGemini,
   geminiAccounts,
   geminiFinishLogin,
@@ -18,16 +20,19 @@ import { config } from "../config.js";
 import { listImages } from "../images.js";
 import { exclusive } from "../queue.js";
 import { addNotice, engineState } from "../state.js";
-import { ANSWER_ONLY_RULE, EngineError, classifyFailure, downloadWithHash, killTree, runProcess, runShort } from "./common.js";
+import { IS_WIN, SPAWN_GROUP, exeName, extractTarGz, findInPath } from "../platform.js";
+import { ANSWER_ONLY_RULE, EngineError, classifyFailure, downloadWithHash, killTree, removePath, runProcess, runShort } from "./common.js";
+import { credExistsFast } from "./credstore.js";
 
 /** Antigravity는 추론 강도를 max까지 받는다. */
 const agyEffort = (effort) => (effort === "ultra" ? "max" : effort);
 
 const DOWNLOAD_BASE = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app";
-const CREDENTIAL_TARGET = "gemini:antigravity";
-const managedExe = () => path.join(config.dataDir, "agy", "agy.exe");
-const officialExe = () => path.join(process.env.LOCALAPPDATA ?? "", "agy", "bin", "agy.exe");
-const platform = process.arch === "arm64" ? "windows_arm64" : "windows_amd64";
+const managedExe = () => path.join(config.dataDir, "agy", exeName("agy"));
+/** 공식 설치본: Windows는 %LOCALAPPDATA%\agy\bin, macOS·Linux는 PATH에 있는 agy. */
+const officialExe = () => (IS_WIN ? path.join(process.env.LOCALAPPDATA ?? "", "agy", "bin", "agy.exe") : findInPath("agy"));
+// 배포 정보 이름: windows_amd64, darwin_arm64, linux_amd64 …
+const platform = `${IS_WIN ? "windows" : process.platform}_${process.arch === "arm64" ? "arm64" : "amd64"}`;
 
 const versionCache = new Map();
 let loginInProgress = null;
@@ -42,11 +47,8 @@ async function versionOf(exe) {
   return versionCache.get(key);
 }
 
-/** 자격 증명 관리자에 Antigravity 로그인이 있는지 (값은 읽지 않음). */
-async function hasCredential() {
-  const r = await runShort("cmdkey.exe", [`/list:${CREDENTIAL_TARGET}`], { timeoutMs: 10000 });
-  return r.text.toLowerCase().includes(CREDENTIAL_TARGET);
-}
+/** 로그인 보관함에 Antigravity 로그인이 있는지. */
+const hasCredential = () => credExistsFast(GEMINI_MAIN);
 
 /**
  * 설치를 확인하고 account 계정으로 fn(agy)을 실행한다.
@@ -94,7 +96,7 @@ async function print(agy, { prompt, cwd, model, effort, timeoutMs }) {
 
 /** ACP 서버(agy acp)와 줄 단위 JSON-RPC로 주고받는 작은 클라이언트. */
 function acpClient(exe) {
-  const child = spawn(exe, ["acp"], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+  const child = spawn(exe, ["acp"], { stdio: ["pipe", "pipe", "pipe"], ...SPAWN_GROUP });
   let id = 0;
   const pending = new Map();
   readline.createInterface({ input: child.stdout }).on("line", (line) => {
@@ -137,7 +139,7 @@ const engine = {
       [managedExe(), "managed"],
       [officialExe(), "official"],
     ]) {
-      if (fs.existsSync(exe)) return { exe, source, version: null };
+      if (exe && fs.existsSync(exe)) return { exe, source, version: null };
     }
     return null;
   },
@@ -152,17 +154,37 @@ const engine = {
     return { managed: "AI 브리지가 받은 것", official: "공식 설치본" }[source] ?? source;
   },
 
-  /** Google 공식 설치 스크립트와 같은 방식: 배포 정보(manifest)의 sha512를 확인하고 ~/.ai-bridge/agy/agy.exe에 둔다. */
+  /**
+   * Google 공식 설치 스크립트와 같은 방식: 배포 정보(manifest)의 sha512를 확인하고 ~/.ai-bridge/agy/agy[.exe]에 둔다.
+   * Windows는 실행 파일 그대로, macOS·Linux는 실행 파일 하나(antigravity)가 든 tar.gz로 온다.
+   */
   async install() {
     const res = await fetch(`${DOWNLOAD_BASE}/manifests/${platform}.json`, { signal: AbortSignal.timeout(15000) });
     if (!res.ok) throw new Error(`Antigravity 배포 정보를 받지 못했습니다 (${res.status}).`);
     const { version, url, sha512 } = await res.json();
     const dest = managedExe();
-    const tmp = `${dest}.download`;
-    const hash = await downloadWithHash(url, tmp, "sha512", { timeoutMs: 10 * 60 * 1000 });
+    const download = `${dest}.download`;
+    const hash = await downloadWithHash(url, download, "sha512", { timeoutMs: 10 * 60 * 1000 });
     if (hash.hex !== String(sha512).toLowerCase()) {
-      fs.rmSync(tmp, { force: true });
+      fs.rmSync(download, { force: true });
       throw new Error("받은 Antigravity 파일의 확인값이 맞지 않아 설치하지 않았습니다.");
+    }
+    let tmp = download;
+    if (!IS_WIN) {
+      const unpackDir = `${dest}.unpack`;
+      removePath(unpackDir);
+      fs.mkdirSync(unpackDir, { recursive: true });
+      try {
+        await extractTarGz(download, unpackDir);
+      } finally {
+        fs.rmSync(download, { force: true });
+      }
+      const inner = ["antigravity", "agy"].map((n) => path.join(unpackDir, n)).find((p) => fs.existsSync(p));
+      if (!inner) throw new Error("받은 Antigravity 꾸러미에서 실행 파일을 찾지 못했습니다.");
+      fs.chmodSync(inner, 0o755);
+      tmp = `${dest}.download`;
+      fs.renameSync(inner, tmp);
+      removePath(unpackDir);
     }
     for (let i = 0; ; i++) {
       try {

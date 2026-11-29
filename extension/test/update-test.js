@@ -14,7 +14,19 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
-import { WINDOWS_TAR } from "../launcher/self-update.js";
+import { ZIP_TAR } from "../launcher/self-update.js";
+
+const ZIP_PY = `import os, sys, zipfile
+zf = zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED)
+for top in ("core.json", "server"):
+    p = os.path.join(sys.argv[2], top)
+    if os.path.isfile(p):
+        zf.write(p, top)
+    for root, _, files in os.walk(p):
+        for f in files:
+            full = os.path.join(root, f)
+            zf.write(full, os.path.relpath(full, sys.argv[2]))
+zf.close()`;
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const launcherPath = process.argv[2] ?? path.join(root, "launcher", "index.js");
@@ -36,7 +48,8 @@ function makeCore(version, runtime, { breakSha = false } = {}) {
   fs.writeFileSync(path.join(dir, "core.json"), JSON.stringify({ version, runtime }));
   const name = `ai-bridge-core-${version}.zip`;
   const zip = path.join(files, name);
-  execFileSync(WINDOWS_TAR, ["-a", "-c", "-f", zip, "-C", dir, "core.json", "server"]);
+  if (ZIP_TAR) execFileSync(ZIP_TAR, ["-a", "-c", "-f", zip, "-C", dir, "core.json", "server"]);
+  else execFileSync("python3", ["-c", ZIP_PY, zip, dir]); // Linux의 GNU tar는 zip을 못 만든다
   const sha = breakSha ? "0".repeat(64) : crypto.createHash("sha256").update(fs.readFileSync(zip)).digest("hex");
   fs.writeFileSync(`${zip}.sha256`, `${sha}  ${name}\n`);
 }

@@ -1,0 +1,68 @@
+// 로그인 보관함(credstore) 시험: 시험 전용 이름(ai-bridge-test:…)으로 쓰기·복사·바꿔 끼우기·목록·지우기.
+// 실제 Gemini 로그인(gemini:antigravity)은 건드리지 않는다.
+// Windows: 자격 증명 관리자, macOS: 키체인, Linux: secret-tool(없으면 건너뜀).
+// 실행: node test/credstore-test.js
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ab-cred-"));
+process.env.AI_BRIDGE_DATA_DIR = path.join(tmp, "data");
+
+if (process.platform === "linux") {
+  try {
+    execFileSync("secret-tool", ["--version"], { stdio: "ignore" });
+  } catch {
+    console.log("secret-tool이 없어 보관함 시험을 건너뜁니다.");
+    process.exit(0);
+  }
+}
+
+const cred = await import("../server/engines/credstore.js");
+const MAIN = "ai-bridge-test:main";
+const PREFIX = "ai-bridge-test:slot:";
+
+/** 시험 항목에 값을 넣는다. Windows는 cmdkey, macOS는 security, Linux는 secret-tool. */
+function put(target, value) {
+  const i = target.indexOf(":");
+  const [service, account] = [target.slice(0, i), target.slice(i + 1)];
+  if (process.platform === "win32") execFileSync("cmdkey.exe", [`/generic:${target}`, `/user:${account}`, `/pass:${value}`], { stdio: "ignore" });
+  else if (process.platform === "darwin") execFileSync("/usr/bin/security", ["add-generic-password", "-U", "-s", service, "-a", account, "-w", value]);
+  else execFileSync("secret-tool", ["store", "--label=ai-bridge-test", "service", service, "username", account], { input: value });
+}
+function get(target) {
+  const i = target.indexOf(":");
+  const [service, account] = [target.slice(0, i), target.slice(i + 1)];
+  if (process.platform === "darwin") return execFileSync("/usr/bin/security", ["find-generic-password", "-s", service, "-a", account, "-w"], { encoding: "utf8" }).trim();
+  if (process.platform === "linux") return execFileSync("secret-tool", ["lookup", "service", service, "username", account], { encoding: "utf8" });
+  return null; // Windows는 값을 꺼내 보지 않고 있는지만 본다
+}
+
+try {
+  put(MAIN, "go-keyring-base64:QQ==");
+  assert.equal(await cred.credExists(MAIN), true);
+  assert.equal(await cred.credExistsFast(MAIN), true);
+  await cred.credCopy(MAIN, `${PREFIX}가`);
+  assert.equal(await cred.credExists(`${PREFIX}가`), true);
+  if (get(MAIN) !== null) assert.equal(get(`${PREFIX}가`), get(MAIN));
+
+  put(MAIN, "go-keyring-base64:Qg==");
+  await cred.credSwap(MAIN, `${PREFIX}나`, `${PREFIX}가`);
+  assert.deepEqual((await cred.credList(PREFIX)).sort(), [`${PREFIX}가`, `${PREFIX}나`].sort());
+  if (get(MAIN) !== null) {
+    assert.equal(get(MAIN), "go-keyring-base64:QQ==", "가 계정 값이 들어가야 함");
+    assert.equal(get(`${PREFIX}나`), "go-keyring-base64:Qg==", "바꾸기 전 값이 나 계정에 보관돼야 함");
+  }
+  await assert.rejects(cred.credSwap(MAIN, `${PREFIX}다`, `${PREFIX}없음`), /missing/);
+  assert.equal(await cred.credExists(MAIN), true, "없는 계정으로 바꾸려다 실패해도 지금 로그인은 그대로");
+  await cred.credDelete(`${PREFIX}다`); // Windows는 실패 전에 지금 값을 보관해 둔다 (해는 없음)
+
+  assert.equal(await cred.credDelete(`${PREFIX}나`), true);
+  assert.deepEqual(await cred.credList(PREFIX), [`${PREFIX}가`]);
+  console.log(`보관함 시험 통과 (${process.platform})`);
+} finally {
+  for (const t of [MAIN, `${PREFIX}가`, `${PREFIX}나`, `${PREFIX}다`]) await cred.credDelete(t).catch(() => {});
+  fs.rmSync(tmp, { recursive: true, force: true });
+}

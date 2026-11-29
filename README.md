@@ -11,7 +11,15 @@ API 키가 필요 없고, Node.js도 필요 없습니다.
 
 ## 필요한 것
 
-- Windows PC, Claude 데스크톱 앱
+- 컴퓨터와 Claude 앱:
+
+  | 운영체제 | 쓰는 곳 | 상태 |
+  |---|---|---|
+  | Windows | Claude 데스크톱 앱 | 실제 PC에서 확인함 |
+  | macOS | Claude 데스크톱 앱 | ⚠️ **실기기에서 아직 시험하지 못했습니다** |
+  | Linux | Claude Code (터미널판. Linux용 데스크톱 앱은 없음) | ⚠️ **실기기에서 아직 시험하지 못했습니다** |
+
+  macOS·Linux는 코드로 할 수 있는 부분까지만 맞춰 두었습니다. GitHub의 macOS·Linux 컴퓨터에서 자동 시험(엔진 설치·실행, 자동 업데이트, 로그인 보관함)은 통과하지만, 실제 로그인·이미지 생성·Claude 앱 설치는 아직 해 보지 않았습니다. 해 보시고 문제가 있으면 [Issues](https://github.com/m1r4d0r/ai-bridge/issues)에 알려 주세요.
 - GPT로 그리려면: **ChatGPT 유료 구독**(Plus 이상). 무료 계정은 Codex 이미지 생성이 막혀 있습니다.
 - Gemini로 그리려면: **Google 계정** (무료도 가능, 주간 한도 있음. Google AI Pro/Ultra는 한도가 큼)
 - 둘 중 하나만 있어도 됩니다.
@@ -27,7 +35,22 @@ API 키가 필요 없고, Node.js도 필요 없습니다.
    - 로그인이 안 되어 있으면 **브라우저에 로그인 탭**을 엽니다 → 로그인만 하면 끝 (터미널·코드 입력 없음)
 4. "GPT로 고양이 그려 줘", "제미나이로 고양이 그려 줘"로 시험합니다.
 
-한 번 설치하면 새 버전은 자동으로 받습니다.
+한 번 설치하면 새 버전은 자동으로 받습니다. macOS도 같은 방법으로 설치합니다.
+
+### Linux (Claude Code) — 실기기 미시험
+
+Node.js 20.9 이상과 `unzip`이 필요합니다.
+
+```bash
+mkdir -p ~/.ai-bridge/app && cd ~/.ai-bridge/app
+curl -LO https://github.com/m1r4d0r/ai-bridge/releases/latest/download/ai-bridge-<버전>.mcpb
+unzip -o ai-bridge-<버전>.mcpb && rm ai-bridge-<버전>.mcpb
+claude mcp add --scope user ai-bridge -- node ~/.ai-bridge/app/launcher/index.js
+```
+
+- 결과 폴더는 `~/Documents/AI 브리지` (`xdg-user-dir DOCUMENTS`가 있으면 그 아래)입니다.
+- Gemini 로그인·계정 전환에는 Secret Service(`secret-tool`, 보통 `libsecret-tools` 꾸러미)가 필요합니다.
+- 클립보드 이미지 가져오기는 `wl-paste`(Wayland) 또는 `xclip`(X11)이 있어야 합니다.
 
 ## 쓰는 법
 
@@ -62,8 +85,11 @@ API 키가 필요 없고, Node.js도 필요 없습니다.
 - **추가**: "제미나이 ○○ 계정 추가해 줘" → 브라우저에서 그 계정으로 로그인. 브라우저가 다른 계정으로 로그인돼 있으면 계정 선택 화면에서 고르거나, 안내되는 주소를 InPrivate 창에 붙여 넣으세요.
 - **쓰기**: "○○ 계정으로 그려 줘 / 물어봐 줘" → 그 한 번만 그 계정. "기본 계정을 ○○로 바꿔 줘" → 이후 계속.
 - **지우기**: "○○ 계정 지워 줘" ("기본"과 지금 기본 계정은 지울 수 없음)
-- GPT는 계정마다 로그인 폴더(`%USERPROFILE%\.ai-bridge\profiles\gpt\<이름>`)를 따로 둡니다.
-- Gemini는 로그인 자리가 하나뿐이라, 계정마다 로그인 값을 Windows 자격 증명 관리자 안(`ai-bridge:antigravity:<이름>`)에 보관해 두고 쓸 때 바꿔 넣습니다. 로그인 값은 자격 증명 관리자 밖으로 나오지 않습니다.
+- GPT는 계정마다 로그인 폴더(`~/.ai-bridge/profiles/gpt/<이름>`, Windows는 `%USERPROFILE%\.ai-bridge\…`)를 따로 둡니다.
+- Gemini는 로그인 자리가 하나뿐이라, 계정마다 로그인 값을 운영체제의 로그인 보관함에 보관해 두고 쓸 때 바꿔 넣습니다. 로그인 값은 화면이나 기록에 나오지 않습니다.
+  - Windows: 자격 증명 관리자 `ai-bridge:antigravity:<이름>`
+  - macOS: 키체인 (서비스 `ai-bridge`, 계정 `antigravity:<이름>`) — 실기기 미시험
+  - Linux: Secret Service (같은 이름) — 실기기 미시험
 - ChatGPT **무료** 계정은 이미지는 안 되지만 질문(ask_ai)은 됩니다.
 
 ## 폴더
@@ -102,9 +128,10 @@ API 키가 필요 없고, Node.js도 필요 없습니다.
 
 설정 → 데스크톱 앱 → 확장 프로그램 관리 → AI 브리지 → 제거. 아래는 지우지 않으니 필요 없으면 직접 지우세요.
 
-- 결과물: `문서\AI 브리지`
-- 받은 엔진 CLI와 프로그램 파일: `%USERPROFILE%\.ai-bridge`
-- 로그인 정보: ChatGPT는 `%USERPROFILE%\.codex`, Google은 Windows 자격 증명 관리자의 `gemini:antigravity` (Codex 앱·Antigravity와 같이 쓰므로 더 안 쓸 때만)
+- 결과물: `문서\AI 브리지` (macOS·Linux는 `~/Documents/AI 브리지`)
+- 받은 엔진 CLI와 프로그램 파일: `%USERPROFILE%\.ai-bridge` (macOS·Linux는 `~/.ai-bridge`)
+- 로그인 정보: ChatGPT는 `~/.codex`, Google은 로그인 보관함(Windows 자격 증명 관리자·macOS 키체인·Linux Secret Service)의 `gemini:antigravity` (Codex 앱·Antigravity와 같이 쓰므로 더 안 쓸 때만)
+- Linux는 `claude mcp remove ai-bridge` 후 `~/.ai-bridge/app` 폴더를 지웁니다.
 
 ## 문제 해결
 
@@ -123,7 +150,8 @@ extension\
   core.json          기능 묶음(core) 버전과 약속 번호(runtime)
   launcher\          껍데기: core를 불러 도구로 등록, GitHub에서 새 core를 받아 교체
   server\            core
-    engines\         codex.js(GPT), antigravity.js(Gemini), common.js
+    platform.js      운영체제마다 다른 것 (실행 파일 이름, 압축 풀기, 프로세스 끄기, 문서 폴더)
+    engines\         codex.js(GPT), antigravity.js(Gemini), common.js, credstore.js(로그인 보관함)
     jobs\            image.js(생성 한 건), ask.js(여러 AI 질문)
     tools\           Claude가 보는 도구 8개
     jobs\registry.js 작업 묶음 (엔진별 결과를 도착하는 대로 get_job으로)
@@ -140,8 +168,11 @@ npm install
 npm test                                     ← 생성 없이 시험 (몇십 초)
 npm run test:update                          ← 자동 업데이트 시험 (가짜 릴리스 서버)
 node test\install-test.js <빈 폴더> [gpt|gemini|all]   ← 엔진 CLI 받아 설치
+node test\credstore-test.js                  ← 로그인 보관함 (시험 전용 이름만 씀)
 node test\live-test.js <참고 이미지 경로>      ← 실제 계정으로 GPT·Gemini 생성과 질문 (3~4분)
 ```
+
+GitHub에 올리면 `.github/workflows/test.yml`이 Windows·macOS·Linux에서 위 시험(실제 계정 시험 제외)을 자동으로 돌립니다. 릴리스 파일 만들기(`build.mjs`)는 Windows에서만 합니다.
 
 ### 새 버전 내기
 

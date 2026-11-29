@@ -61,7 +61,7 @@ assert.equal(naming.cleanBaseName('a:b*c?"d', "gpt"), "a_b_c__d");
 assert.match(naming.cleanBaseName(undefined, "gemini", new Date(2026, 10, 27, 9, 5, 3)), /^gemini_20261127_090503$/);
 assert.equal(naming.resolveImageFolder("GPT"), path.join(config.imagesDir, "GPT"));
 assert.equal(naming.resolveImageFolder("Gemini", "포스터"), path.join(config.imagesDir, "Gemini", "포스터"));
-assert.equal(naming.resolveImageFolder("GPT", "D:\\작업"), "D:\\작업");
+assert.equal(naming.resolveImageFolder("GPT", path.join(tmp, "작업")), path.join(tmp, "작업"));
 assert.equal(naming.answerBaseName("포스터 제목: 좋은 원칙은?", new Date(2026, 10, 29, 15, 3)), "2026-11-29_1503_포스터 제목 좋은 원칙은");
 fs.mkdirSync(path.join(tmp, "v"));
 assert.equal(naming.nextFreeName(path.join(tmp, "v"), "cat"), "cat");
@@ -84,7 +84,9 @@ assert.ok(compareVersions("0.173.0", "0.172.0") > 0 && compareVersions("0.99.0",
 ok("엔진 목록·오류 구분·버전 비교");
 
 // Codex 찾기: npm 설치본, 받아 둔 것(managed)이 더 새 버전이면 그것, 같은 버전이면 managed
-const npm = codex.npmInstall();
+// 엔진이 깔린 개발 PC(Windows)에서는 실제 설치본을 찾아야 한다. 엔진이 없는 곳(다른 OS 시험)에서는 가짜 설치본만 본다.
+const HAS_ENGINES = process.platform === "win32" && !process.env.AI_BRIDGE_TEST_NO_ENGINES;
+const npm = codex.npmInstall() ?? (HAS_ENGINES ? null : { version: "9.9.0" });
 assert.ok(npm, "이 PC의 npm Codex를 찾아야 함");
 const fakeManaged = (version, finished = true) => {
   const exe = codex.exeInPackage(path.join(config.dataDir, "codex", version, "package"));
@@ -93,7 +95,7 @@ const fakeManaged = (version, finished = true) => {
   if (finished) fs.writeFileSync(path.join(config.dataDir, "codex", version, ".installed"), "");
 };
 fakeManaged("9.9.8", false);
-assert.equal(ENGINES.gpt.find().source, "npm", "설치가 끝나지 않은 폴더는 쓰지 않음");
+assert.equal(ENGINES.gpt.find()?.source, HAS_ENGINES ? "npm" : undefined, "설치가 끝나지 않은 폴더는 쓰지 않음");
 fakeManaged("9.9.9");
 assert.deepEqual([ENGINES.gpt.find().version, ENGINES.gpt.find().source], ["9.9.9", "managed"]);
 fs.rmSync(path.join(config.dataDir, "codex"), { recursive: true, force: true });
@@ -102,11 +104,16 @@ assert.equal(ENGINES.gpt.find().source, "managed");
 fs.rmSync(path.join(config.dataDir, "codex"), { recursive: true, force: true });
 ok(`GPT 엔진 찾기: npm ${npm.version} · 받아 둔 것이 새것이거나 같으면 그것`);
 
-const agy = ENGINES.gemini.find();
-assert.ok(agy, "이 PC의 Antigravity를 찾아야 함");
-const agyWithVersion = await ENGINES.gemini.findWithVersion();
-assert.match(agyWithVersion.version, /^\d+\.\d+\.\d+$/);
-ok(`Gemini 엔진 찾기: ${agyWithVersion.version} (${ENGINES.gemini.sourceLabel(agy.source)})`);
+if (HAS_ENGINES) {
+  const agy = ENGINES.gemini.find();
+  assert.ok(agy, "이 PC의 Antigravity를 찾아야 함");
+  const agyWithVersion = await ENGINES.gemini.findWithVersion();
+  assert.match(agyWithVersion.version, /^\d+\.\d+\.\d+$/);
+  ok(`Gemini 엔진 찾기: ${agyWithVersion.version} (${ENGINES.gemini.sourceLabel(agy.source)})`);
+} else {
+  assert.equal(ENGINES.gemini.find(), null);
+  ok("Gemini 엔진 찾기: 없음으로 나옴 (엔진 없는 환경)");
+}
 
 // 계정
 const accounts = await import("../server/accounts.js");
@@ -127,8 +134,8 @@ await assert.rejects(accounts.removeAccount("gpt", "기본"), /지울 수 없습
 accounts.setDefaultAccount("gpt", "기본");
 await accounts.removeAccount("gpt", "무료");
 assert.deepEqual(accounts.gptAccounts(), ["기본"]);
-const gptModels = await ENGINES.gpt.models("기본");
-assert.ok(gptModels?.length && gptModels.every((m) => m.slug && m.efforts.length), "GPT 기본 계정의 모델 목록");
+const gptModels = HAS_ENGINES ? await ENGINES.gpt.models("기본") : [];
+if (HAS_ENGINES) assert.ok(gptModels?.length && gptModels.every((m) => m.slug && m.efforts.length), "GPT 기본 계정의 모델 목록");
 ok(`계정: 이름 확인, GPT 계정 추가·기본값·삭제 규칙, GPT 모델 ${gptModels.length}개`);
 
 // 참고 이미지
@@ -137,7 +144,7 @@ await sharp({ create: { width: 3000, height: 1700, channels: 4, background: "#f8
 fs.mkdirSync(path.join(config.referencesDir, "모음"), { recursive: true });
 fs.copyFileSync(big, path.join(config.referencesDir, "ref.png"));
 fs.copyFileSync(big, path.join(config.referencesDir, "모음", "ref2.png"));
-assert.deepEqual(resolveReferences(["ref.png", "모음\\ref2.png", big]), [
+assert.deepEqual(resolveReferences(["ref.png", path.join("모음", "ref2.png"), big]), [
   path.join(config.referencesDir, "ref.png"),
   path.join(config.referencesDir, "모음", "ref2.png"),
   big,
@@ -330,7 +337,7 @@ for (const line of [
   `기능 버전: ${config.version}`,
   "■ GPT (Codex)",
   "■ Gemini (Antigravity)",
-  "· 기본 ★: 로그인됨",
+  ...(HAS_ENGINES ? ["· 기본 ★: 로그인됨"] : ["설치 안 됨"]),
   "업데이트 받는 곳: https://github.com/m1r4d0r/ai-bridge/releases",
   "자동 업데이트: 꺼짐",
 ]) assert.ok(st.includes(line), `상태에 "${line}"가 있어야 함\n${st}`);

@@ -41,6 +41,13 @@ for (const item of ["manifest.json", "package.json", "core.json", "icon.png", "l
 }
 const run = (cmd, cwd) => execSync(cmd, { cwd, stdio: "inherit" });
 run("npm install --omit=dev --no-audit --no-fund --no-package-lock", stage);
+// 그림 크기 조절 부품(sharp)은 운영체제마다 따로라서, 받는 사람 OS에 맞게 고를 필요가 없도록 모두 넣는다.
+const sharpPkg = JSON.parse(fs.readFileSync(path.join(stage, "node_modules", "sharp", "package.json"), "utf8"));
+const SHARP_TARGETS = ["win32-x64", "win32-arm64", "darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64"];
+const sharpExtras = SHARP_TARGETS.flatMap((t) => [`@img/sharp-${t}`, `@img/sharp-libvips-${t}`])
+  .filter((name) => sharpPkg.optionalDependencies[name])
+  .map((name) => `${name}@${sharpPkg.optionalDependencies[name]}`);
+run(`npm install --no-save --force --omit=dev --no-audit --no-fund --no-package-lock ${sharpExtras.join(" ")}`, stage);
 run(`npx -y ${MCPB_CLI} validate manifest.json`, stage);
 const mcpb = path.join(out, `ai-bridge-${version}.mcpb`);
 run(`npx -y ${MCPB_CLI} pack . "${mcpb}"`, stage);

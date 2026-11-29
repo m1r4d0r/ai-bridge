@@ -1,10 +1,10 @@
 // 서버 전체에서 쓰는 경로와 설정값.
 // 값은 Claude 확장 프로그램 설정 화면 → manifest.json의 env → 여기 순서로 들어온다.
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { documentsDir } from "./platform.js";
 
 const home = os.homedir();
 // 기능 묶음(core)의 최상위 폴더. 확장 프로그램에 들어 있던 것이든 업데이트로 받은 것이든 core.json이 있다.
@@ -31,20 +31,6 @@ const seconds = (name, fallback, min, max) => {
   const n = Number(envValue(name));
   return (Number.isFinite(n) && n > 0 ? Math.min(max, Math.max(min, n)) : fallback) * 1000;
 };
-
-/** Windows "문서" 폴더 (OneDrive 등으로 옮겨져 있으면 그 위치). */
-function documentsDir() {
-  try {
-    const out = execFileSync(
-      "reg.exe",
-      ["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Folders", "/v", "Personal"],
-      { encoding: "utf8", windowsHide: true, timeout: 5000 },
-    );
-    const m = out.match(/Personal\s+REG_\w+\s+(.+)/);
-    if (m && fs.existsSync(m[1].trim())) return m[1].trim();
-  } catch {}
-  return path.join(home, "Documents");
-}
 
 const root = envValue("AI_BRIDGE_ROOT") || path.join(documentsDir(), "AI 브리지");
 // 프로그램이 쓰는 파일. Store판 Claude는 확장 프로그램이 AppData에 새로 만드는 폴더를 숨은 위치로 돌리므로 사용자 폴더 아래에 둔다.

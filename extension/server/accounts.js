@@ -1,7 +1,7 @@
 // 엔진별 계정(로그인) 관리.
 // GPT(Codex): 계정마다 로그인 폴더(CODEX_HOME). "기본"은 ~/.codex(또는 CODEX_HOME 환경 변수), 나머지는 ~/.ai-bridge/profiles/gpt/<이름>.
-// Gemini(Antigravity): 로그인은 자격 증명 관리자의 gemini:antigravity 하나뿐이라, 계정마다 ai-bridge:antigravity:<이름>에 보관해 두고
-//   다른 계정이 필요할 때 지금 값을 보관하고 그 계정 값을 바꿔 넣는다. 값은 자격 증명 관리자 밖으로 나오지 않는다.
+// Gemini(Antigravity): 로그인은 운영체제 로그인 보관함의 gemini:antigravity 하나뿐이라, 계정마다 ai-bridge:antigravity:<이름>에 보관해 두고
+//   다른 계정이 필요할 때 지금 값을 보관하고 그 계정 값을 바꿔 넣는다 (engines/credstore.js). 값은 화면·기록에 내보내지 않는다.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -80,8 +80,8 @@ export async function geminiAccounts() {
 
 /**
  * name 계정을 들어가 있게 한다.
- * 이미 그 계정이면 빠른 확인 한 번(cmdkey)으로 끝. 바꿔야 하면 지금 로그인을 그 계정 보관본에 저장하고
- * name의 보관본을 넣는 일을 PowerShell 한 번에 한다. (보관은 바꿀 때만 하면 충분하다.)
+ * 이미 그 계정이면 빠른 확인 한 번으로 끝. 바꿔야 하면 지금 로그인을 그 계정 보관본에 저장하고
+ * name의 보관본을 넣는다 (Windows는 PowerShell 한 번). 보관은 바꿀 때만 하면 충분하다.
  */
 async function geminiActivate(name) {
   const current = geminiCurrent();

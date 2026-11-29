@@ -32,7 +32,7 @@ export function registerReferenceTools(server) {
         if (saved.kind === "none") {
           return {
             isError: true,
-            content: [{ type: "text", text: "클립보드에 이미지가 없습니다. 이미지를 다시 복사(Ctrl+C)한 뒤 요청해 주세요." }],
+            content: [{ type: "text", text: "클립보드에 이미지가 없습니다. 이미지를 다시 복사(Ctrl+C, 맥은 ⌘C)한 뒤 요청해 주세요." }],
           };
         }
         const preview = await makePreview(saved.path);
