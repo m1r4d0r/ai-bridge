@@ -108,6 +108,29 @@ const agyWithVersion = await ENGINES.gemini.findWithVersion();
 assert.match(agyWithVersion.version, /^\d+\.\d+\.\d+$/);
 ok(`Gemini 엔진 찾기: ${agyWithVersion.version} (${ENGINES.gemini.sourceLabel(agy.source)})`);
 
+// 계정
+const accounts = await import("../server/accounts.js");
+assert.equal(accounts.accountName("  무료 "), "무료");
+assert.equal(accounts.accountName(""), null);
+assert.throws(() => accounts.accountName("a/b"), /쓸 수 없습니다/);
+assert.equal(accounts.pickAccount("gpt"), "기본");
+assert.equal(accounts.pickAccount("gpt", "회사"), "회사");
+assert.equal(accounts.gptHome("기본"), process.env.CODEX_HOME || path.join(os.homedir(), ".codex"));
+assert.equal(accounts.gptHome("무료"), path.join(config.dataDir, "profiles", "gpt", "무료"));
+assert.throws(() => accounts.requireGptAccount("없는계정"), /없습니다/);
+fs.mkdirSync(accounts.gptHome("무료"), { recursive: true });
+assert.deepEqual(accounts.gptAccounts(), ["기본", "무료"]);
+accounts.setDefaultAccount("gpt", "무료");
+assert.equal(accounts.pickAccount("gpt"), "무료");
+await assert.rejects(accounts.removeAccount("gpt", "무료"), /기본 계정입니다/);
+await assert.rejects(accounts.removeAccount("gpt", "기본"), /지울 수 없습니다/);
+accounts.setDefaultAccount("gpt", "기본");
+await accounts.removeAccount("gpt", "무료");
+assert.deepEqual(accounts.gptAccounts(), ["기본"]);
+const gptModels = await ENGINES.gpt.models("기본");
+assert.ok(gptModels?.length && gptModels.every((m) => m.slug && m.efforts.length), "GPT 기본 계정의 모델 목록");
+ok(`계정: 이름 확인, GPT 계정 추가·기본값·삭제 규칙, GPT 모델 ${gptModels.length}개`);
+
 // 참고 이미지
 const big = path.join(tmp, "big.png");
 await sharp({ create: { width: 3000, height: 1700, channels: 4, background: "#f80" } }).png().toFile(big);
@@ -207,7 +230,8 @@ assert.deepEqual(
 );
 const gen = tools.find((t) => t.name === "generate_image");
 assert.deepEqual(gen.inputSchema.properties.engine.enum, ["gpt", "gemini"]);
-assert.deepEqual(gen.inputSchema.properties.effort.enum, ["low", "medium", "high", "xhigh", "max"]);
+assert.deepEqual(gen.inputSchema.properties.effort.enum, ["low", "medium", "high", "xhigh", "max", "ultra"]);
+assert.equal(gen.inputSchema.properties.account.type, "string");
 ok("서버 연결·도구 7개·엔진 선택");
 
 const call = async (name, args = {}) => (await client.callTool({ name, arguments: args })).content.map((c) => c.text ?? "").join("\n");
@@ -224,7 +248,7 @@ for (const line of [
   `기능 버전: ${config.version}`,
   "■ GPT (Codex)",
   "■ Gemini (Antigravity)",
-  "로그인: 로그인됨",
+  "· 기본 ★: 로그인됨",
   "업데이트 받는 곳: https://github.com/m1r4d0r/ai-bridge/releases",
   "자동 업데이트: 꺼짐",
 ]) assert.ok(st.includes(line), `상태에 "${line}"가 있어야 함\n${st}`);

@@ -5,8 +5,8 @@
 // 둘 다 있으면 버전이 높은 쪽, 같으면 managed를 쓴다.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { DEFAULT_ACCOUNT, gptAccounts, gptHome, requireGptAccount } from "../accounts.js";
 import { config } from "../config.js";
 import { listImages } from "../images.js";
 import {
@@ -24,7 +24,6 @@ import {
 const REGISTRY = "https://registry.npmjs.org/@openai/codex";
 const INSTALLED_MARK = ".installed";
 const managedDir = () => path.join(config.dataDir, "codex");
-const codexHome = () => process.env.CODEX_HOME || path.join(os.homedir(), ".codex");
 
 export const PLATFORM =
   process.arch === "arm64"
@@ -77,9 +76,10 @@ export function npmInstall() {
   return null;
 }
 
-/** codex.exe에 넘길 환경. npm 설치본이면 npm 래퍼(codex.js)가 붙이는 값과 같게 맞춘다. */
-function codexEnv(codex) {
+/** codex.exe에 넘길 환경: 계정의 로그인 폴더(CODEX_HOME). npm 설치본이면 npm 래퍼(codex.js)가 붙이는 값과 같게 맞춘다. */
+function codexEnv(codex, home) {
   const env = { ...process.env };
+  if (home) env.CODEX_HOME = home;
   delete env.CODEX_MANAGED_BY_NPM;
   if (codex.source === "npm") {
     env.CODEX_MANAGED_PACKAGE_ROOT = codex.packageRoot;
@@ -96,17 +96,14 @@ function requireCodex() {
   return codex;
 }
 
-/** Codex는 xhigh까지 받는다. */
-const codexEffort = (effort) => (effort === "max" ? "xhigh" : effort);
-
 function usageText(usage) {
   if (!usage) return null;
   return `토큰: 입력 ${usage.input_tokens ?? "?"} (캐시 ${usage.cached_input_tokens ?? 0}), 출력 ${usage.output_tokens ?? "?"}`;
 }
 
 /** codex exec 한 번: JSON 이벤트에서 세션 ID·메시지·오류·사용량을 모은다. */
-async function exec(codex, { prompt, sandbox, references = [], cwd, model, effort, timeoutMs }) {
-  const args = ["exec", "--skip-git-repo-check", "-s", sandbox, "-c", `model_reasoning_effort="${codexEffort(effort)}"`];
+async function exec(codex, { prompt, sandbox, references = [], cwd, model, effort, timeoutMs, home }) {
+  const args = ["exec", "--skip-git-repo-check", "-s", sandbox, "-c", `model_reasoning_effort="${effort}"`];
   if (model) args.push("-m", model);
   args.push("--json", "--color", "never", "-");
   for (const ref of references) args.push("--image", ref);
@@ -114,7 +111,7 @@ async function exec(codex, { prompt, sandbox, references = [], cwd, model, effor
   const out = { threadId: null, messages: [], errors: [], usage: null };
   const r = await runProcess(codex.exe, args, {
     cwd,
-    env: codexEnv(codex),
+    env: codexEnv(codex, home),
     input: prompt,
     timeoutMs,
     onLine: (line) => {
@@ -217,20 +214,30 @@ const engine = {
     return { from: current, to, latest };
   },
 
-  async loginStatus() {
+  async accounts() {
+    return { names: gptAccounts(), current: null };
+  },
+
+  async loginStatus(account = DEFAULT_ACCOUNT) {
     const codex = engine.find();
     if (!codex) return { loggedIn: false, text: "Codex 없음" };
-    const r = await runShort(codex.exe, ["login", "status"], { env: codexEnv(codex) });
+    if (account !== DEFAULT_ACCOUNT && !fs.existsSync(gptHome(account))) return { loggedIn: false, text: "계정 없음" };
+    const r = await runShort(codex.exe, ["login", "status"], { env: codexEnv(codex, gptHome(account)) });
     const first = r.text.split("\n")[0];
     const loggedIn = /logged in/i.test(r.text) && !/not logged in/i.test(r.text);
     return { loggedIn, text: loggedIn ? `로그인됨 (${first.replace(/^Logged in using\s*/i, "") || "ChatGPT"})` : `로그인 안 됨 (${first})` };
   },
 
-  /** codex login: 기본 브라우저에 로그인 탭을 열고, 로그인하면 PC 안의 주소로 자동 완료된다. */
-  startLogin() {
+  /**
+   * codex login: 기본 브라우저에 로그인 탭을 열고, 로그인하면 PC 안의 주소로 자동 완료된다.
+   * account가 새 이름이면 그 계정의 로그인 폴더를 만들어 거기에 로그인한다.
+   */
+  startLogin(account = DEFAULT_ACCOUNT) {
     const codex = requireCodex();
+    const home = gptHome(account);
+    fs.mkdirSync(home, { recursive: true });
     return new Promise((resolve) => {
-      const child = spawn(codex.exe, ["login"], { windowsHide: true, env: codexEnv(codex) });
+      const child = spawn(codex.exe, ["login"], { windowsHide: true, env: codexEnv(codex, home) });
       let out = "";
       child.stdout.on("data", (d) => (out += d));
       child.stderr.on("data", (d) => (out += d));
@@ -238,20 +245,32 @@ const engine = {
       setTimeout(() => {
         const url = out.match(/https:\/\/\S+/)?.[0];
         resolve(
-          "브라우저에 ChatGPT 로그인 탭을 열었습니다. 로그인을 마친 뒤 ai_status로 확인하세요." +
-            (url ? `\n다른 계정으로 하려면 이 주소를 InPrivate 창에 붙여 넣으세요:\n${url}` : ""),
+          `브라우저에 ChatGPT 로그인 탭을 열었습니다 (GPT 계정 "${account}"). 로그인을 마친 뒤 ai_status로 확인하세요.` +
+            (url
+              ? `\n브라우저가 다른 ChatGPT 계정으로 이미 로그인돼 있으면 그 탭은 닫고, 이 주소를 InPrivate 창에 붙여 넣어 원하는 계정으로 로그인하세요:\n${url}`
+              : ""),
         );
       }, 6000);
     });
   },
 
-  async models() {
-    return null;
+  /** 계정이 쓸 수 있는 모델 (Codex가 계정별로 받아 두는 models_cache.json, 한 번이라도 실행한 뒤에 생긴다). */
+  async models(account = DEFAULT_ACCOUNT) {
+    try {
+      const cache = JSON.parse(fs.readFileSync(path.join(gptHome(account), "models_cache.json"), "utf8"));
+      const list = (cache.models ?? [])
+        .filter((m) => m.visibility !== "hide")
+        .map((m) => ({ slug: m.slug, name: m.display_name ?? m.slug, efforts: (m.supported_reasoning_levels ?? []).map((l) => l.effort) }));
+      return list.length ? list : null;
+    } catch {
+      return null;
+    }
   },
 
-  /** 이미지 생성. 결과 파일은 Codex 홈의 generated_images/<세션ID>/ 에서 찾는다. */
-  async generateImage({ prompt, references, workDir, model, effort, allowRedraw, timeoutMs }) {
+  /** 이미지 생성. 결과 파일은 계정 로그인 폴더의 generated_images/<세션ID>/ 에서 찾는다. */
+  async generateImage({ prompt, references, workDir, model, effort, allowRedraw, timeoutMs, account = DEFAULT_ACCOUNT }) {
     const codex = requireCodex();
+    const home = requireGptAccount(account);
     let text = /^\s*\$imagegen\b/.test(prompt) ? prompt : `$imagegen ${prompt}`;
     if (references.length) {
       text += `\n\n[참고 이미지 ${references.length}장 첨부: ${references.map((r, i) => `${i + 1}) ${path.basename(r)}`).join(", ")}]`;
@@ -259,8 +278,8 @@ const engine = {
     if (!allowRedraw) text += `\n\n${SINGLE_PASS_RULE}`;
 
     const startedAt = Date.now();
-    const r = await exec(codex, { prompt: text, sandbox: "workspace-write", references, cwd: workDir, model, effort, timeoutMs });
-    const generatedRoot = path.join(codexHome(), "generated_images");
+    const r = await exec(codex, { prompt: text, sandbox: "workspace-write", references, cwd: workDir, model, effort, timeoutMs, home });
+    const generatedRoot = path.join(home, "generated_images");
     let files = r.threadId ? listImages(path.join(generatedRoot, r.threadId)) : [];
     if (!files.length) {
       files = [...listImages(workDir, { recursive: true }), ...listImages(generatedRoot, { recursive: true })].filter(
@@ -289,7 +308,7 @@ const engine = {
   },
 
   /** 질문: 읽기 전용 샌드박스. 마지막 메시지를 답으로 쓴다. */
-  async ask({ question, workDir, model, effort, timeoutMs }) {
+  async ask({ question, workDir, model, effort, timeoutMs, account = DEFAULT_ACCOUNT }) {
     const codex = requireCodex();
     const r = await exec(codex, {
       prompt: `${question}\n\n${ANSWER_ONLY_RULE}`,
@@ -298,6 +317,7 @@ const engine = {
       model,
       effort,
       timeoutMs,
+      home: requireGptAccount(account),
     });
     const answer = r.messages[r.messages.length - 1] ?? "";
     if (!answer.trim()) throw new EngineError("engine_error", "Codex가 답을 돌려주지 않았습니다.");

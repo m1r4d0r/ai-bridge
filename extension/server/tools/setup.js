@@ -1,5 +1,6 @@
 // 도구 ai_status, ai_setup: 상태 확인, 엔진 설치·업데이트·로그인, 확장 프로그램 업데이트 확인.
 import { z } from "zod";
+import { DEFAULT_ACCOUNT, accountExists, accountName, defaultAccount, removeAccount, setDefaultAccount } from "../accounts.js";
 import { config, ENGINE_IDS } from "../config.js";
 import { ENGINES, findInstall, getEngine } from "../engines/index.js";
 import { enqueue } from "../queue.js";
@@ -23,18 +24,22 @@ export function registerSetupTools(server, ctx) {
     "ai_setup",
     {
       title: "AI 브리지 설정",
-      description: `엔진 설치·업데이트·로그인, 확장 프로그램 업데이트 확인. 사용자가 요청했거나 ai_status에서 필요하다고 나왔을 때만 쓴다.
+      description: `엔진 설치·업데이트·로그인·계정 관리, 확장 프로그램 업데이트 확인. 사용자가 요청했거나 ai_status에서 필요하다고 나왔을 때만 쓴다.
 - install: 엔진 CLI 설치 (gpt: Codex 약 190MB, gemini: Antigravity 약 240MB). Node.js 불필요. 1~3분.
 - update: 엔진 CLI를 최신으로
-- login: 기본 브라우저에 로그인 탭을 연다. 사용자는 브라우저에서 로그인만 하면 된다 (gpt: ChatGPT 유료 계정, gemini: Google 계정)
+- login: 기본 브라우저에 로그인 탭을 연다. 사용자는 브라우저에서 로그인만 하면 된다 (gpt: ChatGPT, gemini: Google).
+  account에 새 이름을 주면 그 이름의 계정을 추가한다 (예: "무료", "회사"). 생략하면 "기본" 계정.
+- use_account: 그 엔진의 기본 계정을 account로 바꾼다 (이후 계정을 말하지 않은 요청에 쓰임)
+- remove_account: account 계정을 지운다 ("기본"과 지금 기본 계정은 못 지움)
 - check_update: AI 브리지 확장 프로그램의 새 버전을 GitHub에서 지금 확인하고, 있으면 받아서 적용 (engine 무시)`,
       inputSchema: {
-        action: z.enum(["install", "update", "login", "check_update"]),
+        action: z.enum(["install", "update", "login", "use_account", "remove_account", "check_update"]),
         engine: z.enum(ENGINE_IDS).optional().describe("gpt 또는 gemini (check_update는 필요 없음)"),
+        account: z.string().optional().describe("계정 이름 (login·use_account·remove_account)"),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },
-    async ({ action, engine: engineId }, extra) => {
+    async ({ action, engine: engineId, account }, extra) => {
       const stop = startHeartbeat(extra, "처리 중");
       try {
         if (action === "check_update") {
@@ -43,7 +48,20 @@ export function registerSetupTools(server, ctx) {
         }
         if (!engineId) throw new Error("engine(gpt 또는 gemini)을 정해 주세요.");
         const engine = getEngine(engineId);
-        if (action === "login") return text(await engine.startLogin());
+        const name = accountName(account) ?? DEFAULT_ACCOUNT;
+        if (action === "login") return text(await engine.startLogin(name));
+        if (action === "use_account") {
+          if (!(await accountExists(engine.id, name))) {
+            throw new Error(`${engine.label} 계정 "${name}"이 없습니다. 먼저 action: login, account: "${name}"으로 추가하세요.`);
+          }
+          setDefaultAccount(engine.id, name);
+          return text(`${engine.label}의 기본 계정을 "${name}"(으)로 바꿨습니다.`);
+        }
+        if (action === "remove_account") {
+          const { result } = enqueue(engine.id, () => removeAccount(engine.id, name));
+          await result;
+          return text(`${engine.label} 계정 "${name}"을 지웠습니다.`);
+        }
         const { result } = enqueue(engine.id, async () => {
           if (action === "install") return { to: await engine.install("latest") };
           return engine.update();
@@ -75,17 +93,31 @@ async function engineLines(engine) {
     lines.push(`- 설치 안 됨 — ai_setup (engine: ${engine.id}, action: install)`);
     return lines;
   }
-  const login = await engine.loginStatus().catch((e) => ({ loggedIn: false, text: e.message }));
   lines.push(
     `- 버전: ${found.version ?? "?"} (${engine.sourceLabel(found.source)})${st.latest ? ` · 최신 ${st.latest}` : ""}`,
     `- 위치: ${found.exe}`,
-    `- 로그인: ${login.text}${login.loggedIn ? "" : ` — ai_setup (engine: ${engine.id}, action: login)`}`,
   );
+  const def = defaultAccount(engine.id);
+  const { names, current } = await engine.accounts().catch(() => ({ names: [], current: null }));
+  const all = [...new Set([def, ...names])];
+  lines.push(`- 계정 (기본: ${def}${engine.id === "gemini" && current ? ` · 지금 들어가 있는 계정: ${current}` : ""}):`);
+  for (const name of all) {
+    const login = await engine.loginStatus(name).catch((e) => ({ loggedIn: false, text: e.message }));
+    const hint = login.loggedIn ? "" : ` — ai_setup (engine: ${engine.id}, action: login${name === DEFAULT_ACCOUNT ? "" : `, account: "${name}"`})`;
+    lines.push(`  · ${name}${name === def ? " ★" : ""}: ${login.text}${hint}`);
+  }
   const s = config.engines[engine.id];
   lines.push(`- 기본 모델: ${s.model || "계정 기본"} · 추론 ${s.effort}`);
-  if (login.loggedIn) {
-    const models = await engine.models().catch(() => null);
-    if (models?.length) lines.push(`- 쓸 수 있는 모델: ${models.map((m) => m.slug).join(", ")}`);
+  // GPT는 계정별 목록을 바로 읽고, Gemini는 지금 들어가 있는 계정의 목록만 볼 수 있다.
+  const modelsFor = engine.id === "gpt" ? def : current;
+  if (modelsFor) {
+    const models = await engine.models(modelsFor).catch(() => null);
+    if (models?.length) {
+      const fmt = (m) => (m.efforts?.length ? `${m.slug}(${m.efforts.join("/")})` : m.slug);
+      lines.push(`- 쓸 수 있는 모델 (계정 ${modelsFor}): ${models.map(fmt).join(", ")}`);
+    } else if (engine.id === "gpt") {
+      lines.push(`- 쓸 수 있는 모델: 이 계정으로 한 번 실행한 뒤 표시됩니다`);
+    }
   }
   if (engine.autoUpdates) {
     lines.push(

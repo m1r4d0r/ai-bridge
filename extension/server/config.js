@@ -10,7 +10,7 @@ const home = os.homedir();
 // 기능 묶음(core)의 최상위 폴더. 확장 프로그램에 들어 있던 것이든 업데이트로 받은 것이든 core.json이 있다.
 const coreRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
+export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max", "ultra"];
 export const ENGINE_IDS = ["gpt", "gemini"];
 
 /** 설정 칸이 비어 있으면 Claude가 "${user_config.x}"를 그대로 넘기므로 빈 값으로 본다. */

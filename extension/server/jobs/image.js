@@ -2,6 +2,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { pickAccount } from "../accounts.js";
 import { config } from "../config.js";
 import { getEngine } from "../engines/index.js";
 import { removePath } from "../engines/common.js";
@@ -28,6 +29,7 @@ export async function generateImage(args) {
   const settings = config.engines[engine.id];
   const model = args.model || settings.model || null;
   const effort = args.effort || settings.effort;
+  const account = pickAccount(engine.id, args.account);
   const references = resolveReferences(args.reference_paths ?? []);
   const outDir = resolveImageFolder(engine.folder, args.folder);
   const requestedBase = cleanBaseName(args.filename, engine.filePrefix, now);
@@ -42,6 +44,7 @@ export async function generateImage(args) {
       model,
       effort,
       allowRedraw: Boolean(args.allow_redraw),
+      account,
       timeoutMs: config.imageTimeoutMs,
     });
 
@@ -61,7 +64,7 @@ export async function generateImage(args) {
       baseName: firstBase,
       createdAt: now,
       durationMs: r.durationMs,
-      engineLabel: engine.label,
+      engineLabel: `${engine.label} · 계정 ${account}`,
       model,
       effort,
       prompt: args.prompt,
@@ -76,6 +79,7 @@ export async function generateImage(args) {
 
     return {
       engine,
+      account,
       saved,
       mdPath,
       durationMs: r.durationMs,

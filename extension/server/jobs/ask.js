@@ -1,6 +1,7 @@
 // 여러 AI에게 같은 질문: 엔진마다 동시에 묻고(같은 엔진은 대기열로 하나씩), 답을 모아 질문답변\에 md로 남긴다.
 import fs from "node:fs";
 import path from "node:path";
+import { pickAccount } from "../accounts.js";
 import { config } from "../config.js";
 import { getEngine } from "../engines/index.js";
 import { removePath } from "../engines/common.js";
@@ -10,7 +11,7 @@ import { writeAnswerRecord } from "../record.js";
 import { newWorkDir } from "./image.js";
 
 /**
- * args: { question, engines: ["gpt","gemini"], models: { gpt?, gemini? }, effort, title }
+ * args: { question, engines: ["gpt","gemini"], models: { gpt?, gemini? }, accounts: { gpt?, gemini? }, effort, title }
  * 반환: { mdPath, answers: [{ engineId, engineLabel, model, effort, answer?, error?, durationMs, usageText }] }
  */
 export async function askAll(args) {
@@ -23,11 +24,17 @@ export async function askAll(args) {
       const engine = getEngine(id);
       const model = args.models?.[id] || config.engines[id].model || null;
       const effort = args.effort || config.engines[id].effort;
-      const base = { engineId: id, engineLabel: engine.label, model, effort };
+      let account;
+      try {
+        account = pickAccount(id, args.accounts?.[id]);
+      } catch (err) {
+        return { engineId: id, engineLabel: engine.label, model, effort, error: err.message };
+      }
+      const base = { engineId: id, engineLabel: `${engine.label} · 계정 ${account}`, model, effort };
       const { result } = enqueue(id, async () => {
         const workDir = newWorkDir(now);
         try {
-          return await engine.ask({ question: args.question, workDir, model, effort, timeoutMs: config.askTimeoutMs });
+          return await engine.ask({ question: args.question, workDir, model, effort, timeoutMs: config.askTimeoutMs, account });
         } finally {
           removePath(workDir);
         }

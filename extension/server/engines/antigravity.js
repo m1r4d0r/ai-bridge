@@ -5,9 +5,22 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
+import {
+  DEFAULT_ACCOUNT,
+  geminiAccounts,
+  geminiActivate,
+  geminiFinishLogin,
+  geminiPrepareLogin,
+  geminiRestore,
+  geminiSync,
+} from "../accounts.js";
 import { config } from "../config.js";
 import { listImages } from "../images.js";
-import { addNotice, engineState, writeEngineState } from "../state.js";
+import { enqueue } from "../queue.js";
+import { addNotice, engineState } from "../state.js";
+
+/** Antigravity는 추론 강도를 max까지 받는다. */
+const agyEffort = (effort) => (effort === "ultra" ? "max" : effort);
 import { ANSWER_ONLY_RULE, EngineError, classifyFailure, downloadWithHash, killTree, runProcess, runShort } from "./common.js";
 
 const DOWNLOAD_BASE = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app";
@@ -35,13 +48,18 @@ async function hasCredential() {
   return r.text.toLowerCase().includes(CREDENTIAL_TARGET);
 }
 
-async function requireReady() {
+/** 설치 확인 후 account 계정을 들어가 있게 한다 (Gemini 대기열 안에서 불린다). */
+async function requireReady(account) {
   const agy = engine.find();
   if (!agy) throw new EngineError("not_installed", "Antigravity CLI가 없습니다. ai_setup (engine: gemini, action: install)로 설치할 수 있습니다.");
-  if (!(await hasCredential())) {
-    throw new EngineError("not_logged_in", "Antigravity에 로그인되어 있지 않습니다. ai_setup (engine: gemini, action: login)으로 로그인하세요.");
-  }
+  if (loginInProgress) throw new EngineError("not_logged_in", "Gemini 브라우저 로그인을 기다리는 중입니다. 로그인을 마친 뒤 다시 요청하세요.");
+  await geminiActivate(account);
   return agy;
+}
+
+/** 실행이 끝나면 Antigravity가 고친 로그인 값을 그 계정 보관본에 저장한다. */
+async function afterRun() {
+  await geminiSync().catch((err) => console.error("[ai-bridge] Gemini 로그인 보관 실패:", err.message));
 }
 
 function usageText(u) {
@@ -166,55 +184,72 @@ const engine = {
     return { from: agy.version, to: after };
   },
 
-  async loginStatus() {
+  async accounts() {
+    return geminiAccounts();
+  },
+
+  async loginStatus(account = DEFAULT_ACCOUNT) {
     if (!engine.find()) return { loggedIn: false, text: "Antigravity 없음" };
     if (loginInProgress) return { loggedIn: false, text: "브라우저 로그인을 기다리는 중" };
-    const loggedIn = await hasCredential();
-    const { plan } = engineState("gemini");
+    const { names, plans } = await geminiAccounts();
+    const loggedIn = names.includes(account);
+    const plan = plans[account] ?? engineState("gemini").plan ?? null;
     return { loggedIn, text: loggedIn ? `로그인됨${plan ? ` (${plan})` : ""}` : "로그인 안 됨", plan };
   },
 
   /**
    * ACP로 Google 로그인: 기본 브라우저에 로그인 탭이 열리고, 로그인하면 자동 완료된다 (코드 붙여 넣기 없음).
-   * 기다리는 동안 응답을 붙잡지 않도록 바로 돌려주고, 완료되면 다음 응답에 알림을 붙인다.
+   * 새 계정이면 지금 로그인을 보관해 두고 비운 뒤 로그인하고, 끝나면 그 이름으로 보관한다. 실패하면 이전 계정을 되돌린다.
+   * Gemini 대기열을 붙잡고 진행하므로 로그인 중에는 다른 계정으로 실행되지 않는다.
+   * 기다리는 동안 응답을 붙잡지 않도록 브라우저를 연 뒤 바로 돌려주고, 완료되면 다음 응답에 알림을 붙인다.
    */
-  async startLogin() {
+  async startLogin(account = DEFAULT_ACCOUNT) {
     const agy = engine.find();
     if (!agy) throw new EngineError("not_installed", "Antigravity CLI가 없습니다. 먼저 설치하세요.");
-    if (await hasCredential()) {
-      const { plan } = engineState("gemini");
-      return `이미 로그인되어 있습니다${plan ? ` (${plan})` : ""}. 다른 계정으로 바꾸는 기능은 다음 버전에서 제공합니다.`;
-    }
     if (loginInProgress) return "브라우저 로그인을 이미 기다리는 중입니다. 열린 Google 로그인 탭에서 로그인을 마쳐 주세요.";
-
-    const acp = acpClient(agy.exe);
-    const init = await acp.request("initialize", {
-      protocolVersion: 1,
-      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-    });
-    if (!init.result?.authMethods?.some((m) => m.id === "oauth-personal")) {
-      acp.close();
-      throw new EngineError("engine_error", "이 Antigravity 버전은 브라우저 로그인을 지원하지 않습니다.");
+    const { names, plans } = await geminiAccounts();
+    if (names.includes(account)) {
+      return `Gemini 계정 "${account}"은 이미 로그인되어 있습니다${plans[account] ? ` (${plans[account]})` : ""}. 다시 로그인하려면 먼저 지우세요 (action: remove_account).`;
     }
-    const timeout = setTimeout(() => acp.close(), 10 * 60 * 1000);
-    loginInProgress = acp
-      .request("authenticate", { methodId: "oauth-personal" })
-      .then((r) => {
-        const plan = r.result?._meta?.antigravity?.tier?.name;
-        if (r.error) addNotice(`Gemini 로그인 실패: ${r.error.message ?? JSON.stringify(r.error)}`);
-        else {
-          writeEngineState("gemini", { plan: plan ?? null, loggedInAt: Date.now() });
-          addNotice(`Gemini(Antigravity) 로그인 완료${plan ? `: ${plan}` : ""}`);
+
+    let opened;
+    const openedSignal = new Promise((resolve) => (opened = resolve));
+    const job = enqueue("gemini", async () => {
+      const previous = await geminiPrepareLogin();
+      const acp = acpClient(agy.exe);
+      const timeout = setTimeout(() => acp.close(), 10 * 60 * 1000);
+      try {
+        const init = await acp.request("initialize", {
+          protocolVersion: 1,
+          clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+        });
+        if (!init.result?.authMethods?.some((m) => m.id === "oauth-personal")) {
+          throw new Error("이 Antigravity 버전은 브라우저 로그인을 지원하지 않습니다.");
         }
-      })
-      .finally(() => {
+        const auth = acp.request("authenticate", { methodId: "oauth-personal" });
+        opened(null);
+        const r = await auth;
+        if (r.error || !(await hasCredential())) throw new Error(r.error?.message ?? "로그인이 끝나지 않았습니다.");
+        const plan = r.result?._meta?.antigravity?.tier?.name ?? null;
+        await geminiFinishLogin(account, plan);
+        addNotice(`Gemini 계정 "${account}" 로그인 완료${plan ? `: ${plan}` : ""}`);
+      } catch (err) {
+        await geminiRestore(previous).catch(() => {});
+        addNotice(`Gemini 계정 "${account}" 로그인 실패: ${err.message}${previous ? ` (계정 "${previous}"을 되돌렸습니다)` : ""}`);
+        opened(err);
+      } finally {
         clearTimeout(timeout);
         acp.close();
         loginInProgress = null;
-      });
-    return "브라우저에 Google 로그인 탭을 열었습니다. 로그인하면 자동으로 끝납니다 (\"Sign-in received\" 화면이 나오면 완료). 끝나면 ai_status로 확인하세요.";
+      }
+    });
+    loginInProgress = job.result;
+    const err = await openedSignal;
+    if (err) throw new EngineError("engine_error", `Gemini 로그인을 시작하지 못했습니다: ${err.message}`);
+    return `브라우저에 Google 로그인 탭을 열었습니다 (Gemini 계정 "${account}"). 원하는 Google 계정을 골라 로그인하면 자동으로 끝납니다 ("Sign-in received" 화면이 나오면 완료). 끝나면 ai_status로 확인하세요.`;
   },
 
+  /** 지금 들어가 있는 계정이 쓸 수 있는 모델. */
   async models() {
     const agy = engine.find();
     if (!agy || !(await hasCredential())) return null;
@@ -228,8 +263,8 @@ const engine = {
   },
 
   /** 이미지 생성: 빈 작업 폴더에 참고 이미지를 복사해 두고, 결과를 그 폴더에 PNG로 저장하게 한다. */
-  async generateImage({ prompt, references, workDir, model, effort, allowRedraw, timeoutMs }) {
-    const agy = await requireReady();
+  async generateImage({ prompt, references, workDir, model, effort, allowRedraw, timeoutMs, account = DEFAULT_ACCOUNT }) {
+    const agy = await requireReady(account);
     const refNames = references.map((src, i) => {
       const name = `ref${i + 1}${path.extname(src).toLowerCase()}`;
       fs.copyFileSync(src, path.join(workDir, name));
@@ -242,7 +277,12 @@ const engine = {
       (allowRedraw ? "" : " 생성 결과를 다시 검토하거나 고쳐 그리지 말 것.") +
       " 이미지 외의 파일은 만들지 말 것.]";
 
-    const data = await print(agy, { prompt: text, cwd: workDir, model, effort, timeoutMs });
+    let data;
+    try {
+      data = await print(agy, { prompt: text, cwd: workDir, model, effort: agyEffort(effort), timeoutMs });
+    } finally {
+      await afterRun();
+    }
     const files = listImages(workDir).filter((f) => !refNames.includes(path.basename(f.path)));
     if (!files.length) {
       throw new EngineError("no_image", "Antigravity 실행은 끝났지만 생성된 이미지가 없습니다." + (data.response ? `\n응답:\n${data.response.trim()}` : ""));
@@ -257,9 +297,14 @@ const engine = {
     };
   },
 
-  async ask({ question, workDir, model, effort, timeoutMs }) {
-    const agy = await requireReady();
-    const data = await print(agy, { prompt: `${question}\n\n${ANSWER_ONLY_RULE}`, cwd: workDir, model, effort, timeoutMs });
+  async ask({ question, workDir, model, effort, timeoutMs, account = DEFAULT_ACCOUNT }) {
+    const agy = await requireReady(account);
+    let data;
+    try {
+      data = await print(agy, { prompt: `${question}\n\n${ANSWER_ONLY_RULE}`, cwd: workDir, model, effort: agyEffort(effort), timeoutMs });
+    } finally {
+      await afterRun();
+    }
     const answer = (data.response ?? "").trim();
     if (!answer) throw new EngineError("engine_error", "Antigravity가 답을 돌려주지 않았습니다.");
     return { answer, usageText: usageText(data.usage), durationMs: Math.round((data.duration_seconds ?? 0) * 1000) };

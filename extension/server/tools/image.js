@@ -16,7 +16,8 @@ const DESCRIPTION = `이미지를 생성해 PC에 저장하고 대화용 미리�
 - 대화에서 중단해도 이미 시작된 생성은 끝까지 진행돼 결과 폴더에 저장된다.
 - 참고 이미지: reference_paths에 PC의 절대 경로나, 참고이미지 폴더(${config.referencesDir}) 안의 파일 이름(최대 ${config.maxReferences}장).
   대화에 붙인 이미지가 PC 파일 경로로 보이면(예: "[Image: source: 경로]") 그 경로를 그대로 넣는다. 경로를 얻을 수 없을 때만 save_clipboard_image를 쓴다.
-- 사용자가 모델이나 추론 강도를 말하면 model, effort로 넘긴다 (모델 목록은 ai_status).`;
+- 사용자가 모델이나 추론 강도를 말하면 model, effort로 넘긴다 (모델 목록은 ai_status).
+- 사용자가 "무료 계정으로"처럼 계정을 말하면 account로 넘긴다 (계정 목록은 ai_status). 없는 계정이면 ai_setup login으로 추가를 안내.`;
 
 export function registerImageTools(server) {
   server.registerTool(
@@ -31,7 +32,8 @@ export function registerImageTools(server) {
         folder: z.string().optional().describe("저장 폴더 절대 경로. 생략하면 이미지\\<엔진>"),
         reference_paths: z.array(z.string()).max(config.maxReferences).optional().describe("참고 이미지: PC 절대 경로 또는 참고이미지 폴더 안의 파일 이름"),
         model: z.string().optional().describe("엔진 모델 (생략하면 설정값 또는 계정 기본)"),
-        effort: z.enum(EFFORT_LEVELS).optional().describe("추론 강도 (생략하면 설정값). GPT는 max를 xhigh로 쓴다"),
+        effort: z.enum(EFFORT_LEVELS).optional().describe("추론 강도 (생략하면 설정값). 모델마다 받는 값이 다르다(ai_status). Gemini는 ultra를 max로 쓴다"),
+        account: z.string().optional().describe("쓸 계정 이름 (ai_status의 계정 목록, 예: \"무료\"). 생략하면 그 엔진의 기본 계정"),
         allow_redraw: z.boolean().optional().describe("true면 엔진이 결과를 검토하고 다시 그릴 수 있다(시간·사용량 증가). 기본 false"),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
@@ -56,7 +58,7 @@ export function registerImageTools(server) {
 async function successResponse(out) {
   const content = out.saved.map((s) => ({ type: "image", data: s.preview.base64, mimeType: "image/jpeg" }));
   const lines = [
-    `생성 완료 · ${out.engine.label}${out.model ? ` · ${out.model}` : ""} · ${(out.durationMs / 1000).toFixed(0)}초 · 추론 ${out.effort}`,
+    `생성 완료 · ${out.engine.label} · 계정 ${out.account}${out.model ? ` · ${out.model}` : ""} · ${(out.durationMs / 1000).toFixed(0)}초 · 추론 ${out.effort}`,
   ];
   for (const s of out.saved) lines.push(`저장: ${s.path}`, `원본 해상도: ${s.width}×${s.height}`);
   lines.push(`기록: ${out.mdPath}`);

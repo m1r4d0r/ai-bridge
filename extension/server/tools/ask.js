@@ -25,6 +25,8 @@ export function registerAskTools(server) {
         title: z.string().optional().describe("기록 파일 제목 (생략하면 질문 앞부분)"),
         model_gpt: z.string().optional().describe("GPT 모델 (생략하면 설정값·계정 기본)"),
         model_gemini: z.string().optional().describe("Gemini 모델 (생략하면 설정값·계정 기본)"),
+        account_gpt: z.string().optional().describe("GPT 계정 이름 (생략하면 기본 계정)"),
+        account_gemini: z.string().optional().describe("Gemini 계정 이름 (생략하면 기본 계정)"),
         effort: z.enum(EFFORT_LEVELS).optional().describe("추론 강도 (생략하면 엔진별 설정값)"),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
@@ -38,6 +40,7 @@ export function registerAskTools(server) {
           title: args.title,
           effort: args.effort,
           models: { gpt: args.model_gpt, gemini: args.model_gemini },
+          accounts: { gpt: args.account_gpt, gemini: args.account_gemini },
         });
         const blocks = r.answers.map((a) => {
           const head = `■ ${a.engineLabel}${a.model ? ` (${a.model})` : ""}`;
