@@ -163,7 +163,7 @@ export class SelfUpdater {
     // core는 패키지(zod·sharp 등)를 껍데기의 node_modules에서 빌려 쓴다. 폴더 위치와 상관없이 찾도록 연결한다.
     fs.symlinkSync(path.join(this.bundledDir, "node_modules"), path.join(tmp, "node_modules"), "junction");
     removeCoreDir(target);
-    fs.renameSync(tmp, target);
+    await renameWithRetry(tmp, target);
     return { status: "downloaded", version, dir: target };
   }
 
@@ -205,7 +205,20 @@ export function removeCoreDir(dir) {
   try {
     if (fs.lstatSync(link).isSymbolicLink()) fs.unlinkSync(link);
   } catch {}
-  fs.rmSync(dir, { recursive: true, force: true });
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 500 });
+}
+
+/** 백신이 방금 푼 파일을 검사하는 동안 잠깐 잠그면 이름 바꾸기가 실패한다. 잠김 오류면 조금씩 기다렸다 다시 한다 (최대 약 10초). */
+export async function renameWithRetry(from, to, { tries = 20, delayMs = 500 } = {}) {
+  for (let i = 1; ; i++) {
+    try {
+      fs.renameSync(from, to);
+      return;
+    } catch (err) {
+      if (i >= tries || !["EPERM", "EBUSY", "EACCES"].includes(err.code)) throw err;
+      await new Promise((r) => setTimeout(r, delayMs));
+    }
+  }
 }
 
 async function download(url) {

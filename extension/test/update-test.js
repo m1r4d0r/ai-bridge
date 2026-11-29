@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
-import { ZIP_TAR } from "../launcher/self-update.js";
+import { ZIP_TAR, renameWithRetry } from "../launcher/self-update.js";
 
 const ZIP_PY = `import os, sys, zipfile
 zf = zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED)
@@ -150,6 +150,15 @@ assert.equal(await featureVersion(client), bundledVersion);
 assert.match(await callText(client, "ai_status"), new RegExp(`받을 버전: ${bundledVersion.replace(/\./g, "\\.")} 고정`));
 ok(`받을 버전을 ${bundledVersion}으로 고정하면 설치 파일의 기능을 씀`);
 await client.close();
+
+// 잠긴 폴더: 안의 파일이 열려 있는 동안(Windows에서는 이름 바꾸기 실패) 기다렸다가 풀리면 바꾼다
+const lockedDir = path.join(tmp, "locked.tmp");
+fs.mkdirSync(lockedDir);
+const fd = fs.openSync(path.join(lockedDir, "a.txt"), "w");
+setTimeout(() => fs.closeSync(fd), 1200);
+await renameWithRetry(lockedDir, path.join(tmp, "locked"));
+assert.ok(fs.existsSync(path.join(tmp, "locked", "a.txt")));
+ok("잠깐 잠긴 폴더는 풀릴 때까지 기다렸다가 이름을 바꿈");
 
 server.close();
 fs.rmSync(tmp, { recursive: true, force: true });
