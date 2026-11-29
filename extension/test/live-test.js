@@ -1,7 +1,7 @@
-// 실제로 Codex를 불러 이미지 한 장을 생성하는 시험 (사용 한도를 조금 쓴다, 1~2분).
-// 1) 클립보드 이미지를 참고이미지 폴더에 저장 (클립보드에 이미지가 있을 때만)
-// 2) 참고이미지 폴더의 파일을 이름만으로 지정해 생성, 같은 이름 파일이 있으면 _v02로 저장되는지 확인
-// 실행: node test/live-test.js <참고로 쓸 이미지 경로> [껍데기 launcher/index.js 경로]
+// 실제 계정으로 하는 시험 (사용량을 조금 쓴다, 3~4분).
+// 1) GPT·Gemini 이미지를 동시에 생성 (Gemini는 참고 이미지 포함), 같은 이름이면 _v02
+// 2) ask_ai로 두 엔진에 같은 질문 → save_ai_report로 보고서 붙이기
+// 실행: node test/live-test.js <참고 이미지 경로> [껍데기 launcher/index.js 경로]
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -13,83 +13,71 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const reference = process.argv[2];
-const serverPath = process.argv[3] ?? path.join(root, "launcher", "index.js");
+const launcher = process.argv[3] ?? path.join(root, "launcher", "index.js");
 assert.ok(reference && fs.existsSync(reference), "참고로 쓸 이미지 경로를 넘겨 주세요");
 
-const imageRoot = path.join(os.homedir(), "Pictures", "gpt-images", "_bridge-test");
-const refDir = path.join(imageRoot, "참고이미지");
-const outDir = path.join(imageRoot, "결과물", "live");
-fs.mkdirSync(refDir, { recursive: true });
-fs.mkdirSync(outDir, { recursive: true });
-
-const refName = `ref_${Date.now()}${path.extname(reference)}`;
-fs.copyFileSync(reference, path.join(refDir, refName));
-const base = `bridge_test_${Date.now()}`;
-fs.writeFileSync(path.join(outDir, `${base}.png`), "placeholder");
+const base = path.join(os.tmpdir(), `ab-live-${Date.now()}`);
+const bridgeRoot = path.join(base, "AI 브리지");
+fs.mkdirSync(path.join(bridgeRoot, "참고이미지"), { recursive: true });
+fs.copyFileSync(reference, path.join(bridgeRoot, "참고이미지", `ref${path.extname(reference)}`));
+fs.mkdirSync(path.join(bridgeRoot, "이미지", "GPT"), { recursive: true });
+fs.writeFileSync(path.join(bridgeRoot, "이미지", "GPT", "live_gpt.png"), "placeholder");
 
 const client = new Client({ name: "live-test", version: "1.0.0" });
 await client.connect(
   new StdioClientTransport({
     command: process.execPath,
-    args: [serverPath],
+    args: [launcher],
     env: {
       ...process.env,
-      GPT_IMAGE_OUTPUT_ROOT: imageRoot,
-      GPT_IMAGE_AUTO_UPDATE_CODEX: "false",
-      GPT_IMAGE_AUTO_UPDATE: "false",
-      GPT_IMAGE_UPDATES_DIR: path.join(os.tmpdir(), "gib-live-updates"),
+      AI_BRIDGE_ROOT: bridgeRoot,
+      AI_BRIDGE_DATA_DIR: path.join(base, "data"),
+      AI_BRIDGE_AUTO_UPDATE: "false",
+      AI_BRIDGE_AUTO_UPDATE_CLI: "false",
+      AI_BRIDGE_UPDATES_DIR: path.join(base, "updates"),
     },
   }),
 );
+const call = (name, args) => client.callTool({ name, arguments: args }, undefined, { timeout: 10 * 60 * 1000 });
+const textOf = (res) => res.content.filter((c) => c.type === "text").map((c) => c.text).join("\n");
+const indent = (s) => s.split("\n").map((l) => "   " + l).join("\n");
 
-console.log("1) 클립보드 → 참고이미지 폴더");
-const clip = await client.callTool({ name: "save_clipboard_image", arguments: { filename: "clipboard_test" } });
-const clipText = clip.content.find((c) => c.type === "text").text;
-console.log(clipText.split("\n").map((l) => "   " + l).join("\n"));
-if (!clip.isError) {
-  const img = clip.content.find((c) => c.type === "image");
-  const meta = await sharp(Buffer.from(img.data, "base64")).metadata();
-  assert.ok(Math.max(meta.width, meta.height) <= 1024);
-  assert.ok(fs.existsSync(path.join(refDir, "clipboard_test.png")) || /clipboard_test/.test(clipText));
-}
-
-console.log("2) 참고이미지 파일 이름으로 생성 요청…");
+console.log("1) GPT·Gemini 이미지 동시 생성…");
 const started = Date.now();
-const res = await client.callTool(
-  {
-    name: "generate_gpt_image",
-    arguments: {
-      prompt: "참고 이미지 속 대상을 따뜻한 색연필 일러스트로, 1:1",
-      filename: base,
-      folder: outDir,
-      reference_paths: [refName],
-    },
-  },
-  undefined,
-  { timeout: 6 * 60 * 1000 },
-);
-const sec = ((Date.now() - started) / 1000).toFixed(1);
+const [gpt, gemini] = await Promise.all([
+  call("generate_image", { engine: "gpt", prompt: "창가에서 낮잠 자는 주황 고양이, 수채화, 1:1", filename: "live_gpt" }),
+  call("generate_image", { engine: "gemini", prompt: "참고 이미지 속 동물을 닮은 통통한 봉제 인형, 1:1", filename: "live_gemini", reference_paths: [`ref${path.extname(reference)}`] }),
+]);
+console.log(`   (둘 다 끝나는 데 ${((Date.now() - started) / 1000).toFixed(0)}초)`);
+for (const [name, res, folder, file] of [
+  ["GPT", gpt, "GPT", "live_gpt_v02"],
+  ["Gemini", gemini, "Gemini", "live_gemini"],
+]) {
+  console.log(`   ■ ${name}\n${indent(textOf(res))}`);
+  assert.ok(!res.isError, `${name} 생성 실패`);
+  const img = res.content.find((c) => c.type === "image");
+  const meta = await sharp(Buffer.from(img.data, "base64")).metadata();
+  assert.ok(meta.format === "jpeg" && Math.max(meta.width, meta.height) <= 1024);
+  const dir = path.join(bridgeRoot, "이미지", folder);
+  const png = fs.readdirSync(dir).find((f) => f.startsWith(file) && /\.(png|jpe?g|webp)$/i.test(f));
+  assert.ok(png, `${name} 결과 파일이 ${dir}에 있어야 함`);
+  assert.ok(fs.existsSync(path.join(dir, `${file}.md`)), `${name} 기록 md`);
+  assert.match(textOf(res), /토큰: 입력 \d+/);
+  assert.match(textOf(res), /AI 브리지 \d+\.\d+\.\d+ · Codex .* · Antigravity /);
+}
+assert.equal(fs.readFileSync(path.join(bridgeRoot, "이미지", "GPT", "live_gpt.png"), "utf8"), "placeholder", "기존 파일은 그대로");
+
+console.log("2) 두 AI에게 질문…");
+const ask = await call("ask_ai", { question: "포스터 제목을 짓는 좋은 원칙 3가지를 한 문장씩 알려 줘.", title: "포스터 제목 원칙" });
+const askText = textOf(ask);
+console.log(indent(askText));
+assert.ok(!ask.isError);
+assert.match(askText, /■ GPT \(Codex\)[\s\S]*■ Gemini \(Antigravity\)/);
+assert.doesNotMatch(askText, /\[실패\]/);
+const record = askText.match(/기록: (.+\.md)/)[1].trim();
+const saved = await call("save_ai_report", { record_path: record, report: "두 답 모두 간결성을 첫째로 꼽음." });
+assert.ok(!saved.isError, textOf(saved));
+assert.match(fs.readFileSync(record, "utf8"), /## Claude 비교 보고서\n\n두 답 모두/);
+
 await client.close();
-
-const text = res.content.find((c) => c.type === "text")?.text ?? "";
-console.log(text.split("\n").map((l) => "   " + l).join("\n"));
-assert.ok(!res.isError, "도구가 오류를 돌려줌");
-
-const image = res.content.find((c) => c.type === "image");
-const meta = await sharp(Buffer.from(image.data, "base64")).metadata();
-assert.equal(meta.format, "jpeg");
-assert.ok(Math.max(meta.width, meta.height) <= 1024);
-
-const png = path.join(outDir, `${base}_v02.png`);
-const md = path.join(outDir, `${base}_v02.md`);
-assert.ok(fs.existsSync(png), "_v02 PNG가 있어야 함");
-assert.ok(fs.existsSync(md), "_v02 md가 있어야 함");
-assert.equal(fs.readFileSync(path.join(outDir, `${base}.png`), "utf8"), "placeholder", "기존 파일은 그대로");
-assert.match(fs.readFileSync(md, "utf8"), new RegExp(refName.replace(".", "\\.")));
-assert.match(text, /gpt-image-bridge \d+\.\d+\.\d+ · Codex /);
-assert.match(text, /토큰: 입력 \d+ \(캐시 \d+\), 출력 \d+/);
-assert.match(fs.readFileSync(md, "utf8"), /고쳐 그리지 말 것/);
-assert.ok(!fs.existsSync(path.join(outDir, `${base}_v02_2.png`)), "한 요청에 한 장만");
-
-console.log(`\n실전 시험 통과 · 왕복 ${sec}초 · 미리보기 ${meta.width}×${meta.height}`);
-console.log(`PNG: ${png}\n기록: ${md}`);
+console.log(`\n실전 시험 통과 · 결과 폴더: ${bridgeRoot}`);

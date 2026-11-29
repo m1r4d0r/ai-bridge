@@ -2,13 +2,15 @@
 // 업데이트로 받은 새 core도 같은 모양이어야 껍데기가 그 자리에서 교체할 수 있다.
 import { config } from "./config.js";
 import { isIdle } from "./queue.js";
-import { registerGenerateTool } from "./tools/generate.js";
+import { registerAskTools } from "./tools/ask.js";
+import { registerImageTools } from "./tools/image.js";
 import { registerReferenceTools } from "./tools/references.js";
 import { registerSetupTools } from "./tools/setup.js";
 
 /**
  * ctx: { launcherVersion, selfUpdate: { describe(): Promise<string[]>, checkNow(): Promise<string> } }
  * 반환: { version, tools: [{ name, config, handler }], isIdle() }
+ * 설정에서 끈 기능의 도구는 넣지 않는다 (도구가 적을수록 Claude가 덜 헷갈림).
  */
 export function createCore(ctx) {
   const tools = [];
@@ -17,8 +19,11 @@ export function createCore(ctx) {
       tools.push({ name, config: toolConfig, handler });
     },
   };
-  registerGenerateTool(collector);
-  registerReferenceTools(collector);
+  if (config.imageEnabled) {
+    registerImageTools(collector);
+    registerReferenceTools(collector);
+  }
+  if (config.askEnabled) registerAskTools(collector);
   registerSetupTools(collector, ctx);
   return { version: config.version, tools, isIdle };
 }

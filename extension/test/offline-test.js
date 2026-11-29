@@ -1,5 +1,5 @@
-// 이미지를 실제로 생성하지 않고 확인할 수 있는 것들을 시험한다.
-// 실행: npm test
+// 이미지를 실제로 만들거나 AI에게 묻지 않고 확인할 수 있는 것들을 시험한다.
+// 실행: npm test [껍데기 launcher/index.js 경로]
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -7,29 +7,34 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gib-offline-"));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ab-offline-"));
 
 // 설정 화면이 비어 있을 때 Claude가 넘기는 모양 그대로 흉내 낸다.
-process.env.GPT_IMAGE_OUTPUT_ROOT = tmp;
-process.env.GPT_IMAGE_EFFORT = "아무거나";
-process.env.GPT_IMAGE_TIMEOUT_SEC = "${user_config.timeout_sec}";
-process.env.GPT_IMAGE_AUTO_UPDATE_CODEX = "false";
-process.env.GPT_IMAGE_AUTO_UPDATE = "false";
-process.env.GPT_IMAGE_UPDATES_DIR = path.join(tmp, "updates");
-process.env.GPT_IMAGE_CODEX_DIR = path.join(tmp, "codex");
+Object.assign(process.env, {
+  AI_BRIDGE_ROOT: path.join(tmp, "AI 브리지"),
+  AI_BRIDGE_DATA_DIR: path.join(tmp, "data"),
+  AI_BRIDGE_DEFAULT_ENGINE: "${user_config.default_engine}",
+  AI_BRIDGE_GPT_EFFORT: "아무거나",
+  AI_BRIDGE_GEMINI_EFFORT: "max",
+  AI_BRIDGE_IMAGE_TIMEOUT_SEC: "${user_config.image_timeout_sec}",
+  AI_BRIDGE_AUTO_UPDATE_CLI: "false",
+  AI_BRIDGE_AUTO_UPDATE: "false",
+  AI_BRIDGE_UPDATES_DIR: path.join(tmp, "updates"),
+});
 
 const sharp = (await import("sharp")).default;
 const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
 const { StdioClientTransport } = await import("@modelcontextprotocol/sdk/client/stdio.js");
 const { config } = await import("../server/config.js");
-const { cleanBaseName, nextFreeName, resolveFolder } = await import("../server/naming.js");
-const { buildCodexPrompt, usageLine, SINGLE_PASS_RULE } = await import("../server/generate.js");
-const { classifyFailure, findCodex, npmInstall, exeInPackage, INSTALLED_MARK } = await import("../server/codex.js");
-const { compareVersions } = await import("../server/codex-updater.js");
+const naming = await import("../server/naming.js");
+const { classifyFailure, compareVersions } = await import("../server/engines/common.js");
+const codex = await import("../server/engines/codex.js");
+const { ENGINES, getEngine } = await import("../server/engines/index.js");
 const { resolveReferences, listReferenceImages } = await import("../server/images.js");
 const { makePreview } = await import("../server/preview.js");
-const { writeRecord } = await import("../server/record.js");
-const { enqueue } = await import("../server/queue.js");
+const { writeImageRecord, writeAnswerRecord, appendReport } = await import("../server/record.js");
+const { enqueue, isIdle } = await import("../server/queue.js");
+const { addNotice, takeNotices } = await import("../server/state.js");
 
 let passed = 0;
 const ok = (name) => {
@@ -38,53 +43,70 @@ const ok = (name) => {
 };
 
 // 설정값
-assert.equal(config.imageRoot, tmp);
-assert.equal(config.outputsDir, path.join(tmp, "결과물"));
-assert.equal(config.referencesDir, path.join(tmp, "참고이미지"));
-assert.equal(config.reasoningEffort, "high");
-assert.equal(config.timeoutMs, 300000);
-assert.equal(config.autoUpdateCodex, false);
+assert.equal(config.root, path.join(tmp, "AI 브리지"));
+assert.equal(config.imagesDir, path.join(config.root, "이미지"));
+assert.equal(config.referencesDir, path.join(config.root, "참고이미지"));
+assert.equal(config.answersDir, path.join(config.root, "질문답변"));
+assert.equal(config.defaultEngine, "gpt");
+assert.equal(config.engines.gpt.effort, "high");
+assert.equal(config.engines.gemini.effort, "max");
+assert.equal(config.imageTimeoutMs, 400000);
+assert.equal(config.imageEnabled && config.askEnabled, true);
 assert.equal(config.version, JSON.parse(fs.readFileSync(path.join(root, "manifest.json"), "utf8")).version);
 ok("설정: 빈 칸·잘못된 값은 기본값, 버전은 manifest와 일치");
 
-// 파일 이름·폴더
-assert.equal(cleanBaseName("포스터.png"), "포스터");
-assert.equal(cleanBaseName('a:b*c?"d'), "a_b_c__d");
-assert.match(cleanBaseName(undefined, new Date(2026, 10, 27, 9, 5, 3)), /^gpt_20261127_090503$/);
-assert.equal(resolveFolder(undefined, new Date(2026, 0, 2)), path.join(tmp, "결과물", "2026-01-02"));
-assert.equal(resolveFolder("포스터"), path.join(tmp, "결과물", "포스터"));
-assert.equal(resolveFolder("D:\\작업\\그림"), "D:\\작업\\그림");
-ok("파일 이름 정리, 결과물\\날짜 폴더");
+// 이름·폴더
+assert.equal(naming.cleanBaseName("포스터.png", "gpt"), "포스터");
+assert.equal(naming.cleanBaseName('a:b*c?"d', "gpt"), "a_b_c__d");
+assert.match(naming.cleanBaseName(undefined, "gemini", new Date(2026, 10, 27, 9, 5, 3)), /^gemini_20261127_090503$/);
+assert.equal(naming.resolveImageFolder("GPT"), path.join(config.imagesDir, "GPT"));
+assert.equal(naming.resolveImageFolder("Gemini", "포스터"), path.join(config.imagesDir, "Gemini", "포스터"));
+assert.equal(naming.resolveImageFolder("GPT", "D:\\작업"), "D:\\작업");
+assert.equal(naming.answerBaseName("포스터 제목: 좋은 원칙은?", new Date(2026, 10, 29, 15, 3)), "2026-11-29_1503_포스터 제목 좋은 원칙은");
+fs.mkdirSync(path.join(tmp, "v"));
+assert.equal(naming.nextFreeName(path.join(tmp, "v"), "cat"), "cat");
+fs.writeFileSync(path.join(tmp, "v", "cat.png"), "");
+fs.writeFileSync(path.join(tmp, "v", "cat_v02.md"), "");
+assert.equal(naming.nextFreeName(path.join(tmp, "v"), "cat"), "cat_v03");
+ok("이름 규칙: 이미지\\<엔진>, 날짜 폴더 없음, _v02·_v03, 질문 기록 이름");
 
-fs.mkdirSync(path.join(tmp, "v"), { recursive: true });
-const vdir = path.join(tmp, "v");
-assert.equal(nextFreeName(vdir, "cat"), "cat");
-fs.writeFileSync(path.join(vdir, "cat.png"), "");
-assert.equal(nextFreeName(vdir, "cat"), "cat_v02");
-fs.writeFileSync(path.join(vdir, "cat_v02.md"), "");
-assert.equal(nextFreeName(vdir, "cat"), "cat_v03");
-ok("같은 이름이면 _v02, _v03으로 올림");
-
-// Codex 지시
-const rule = `\n\n${SINGLE_PASS_RULE}`;
-assert.equal(buildCodexPrompt("고양이", []), `$imagegen 고양이${rule}`);
-assert.equal(buildCodexPrompt("$imagegen 고양이", []), `$imagegen 고양이${rule}`);
-assert.equal(
-  buildCodexPrompt("고양이", ["C:\\a\\ref1.png", "C:\\b\\ref2.jpg"]),
-  `$imagegen 고양이\n\n[참고 이미지 2장 첨부: 1) ref1.png, 2) ref2.jpg]${rule}`,
-);
-assert.equal(buildCodexPrompt("고양이", [], { allowRedraw: true }), "$imagegen 고양이");
-assert.equal(usageLine({ input_tokens: 53817, cached_input_tokens: 39552, output_tokens: 207 }), "토큰: 입력 53817 (캐시 39552), 출력 207");
-ok("$imagegen 접두·참고 이미지 안내·한 번만 그리기 규칙 (allow_redraw면 규칙 없음), 토큰 줄");
-
-// 오류 분류, 버전 비교
+// 엔진
+assert.deepEqual(Object.keys(ENGINES), ["gpt", "gemini"]);
+assert.equal(getEngine().id, "gpt");
+assert.equal(getEngine("gemini").folder, "Gemini");
+assert.throws(() => getEngine("claude"), /알 수 없는 엔진/);
 assert.equal(classifyFailure("Error: 401 Unauthorized"), "login");
+assert.equal(classifyFailure("Please sign in to view available models"), "login");
 assert.equal(classifyFailure("You've hit your usage limit. Try again in 3 hours"), "quota");
-assert.equal(classifyFailure("stream disconnected"), "codex_error");
-assert.ok(compareVersions("0.173.0", "0.172.0") > 0);
-assert.ok(compareVersions("0.172.0", "0.172.0") === 0);
-assert.ok(compareVersions("0.99.0", "0.172.0") < 0);
-ok("로그인 만료·한도 초과 구분, 버전 비교");
+assert.equal(classifyFailure("RESOURCE_EXHAUSTED"), "quota");
+assert.equal(classifyFailure("stream disconnected"), "engine_error");
+assert.ok(compareVersions("0.173.0", "0.172.0") > 0 && compareVersions("0.99.0", "0.172.0") < 0);
+ok("엔진 목록·오류 구분·버전 비교");
+
+// Codex 찾기: npm 설치본, 받아 둔 것(managed)이 더 새 버전이면 그것, 같은 버전이면 managed
+const npm = codex.npmInstall();
+assert.ok(npm, "이 PC의 npm Codex를 찾아야 함");
+const fakeManaged = (version, finished = true) => {
+  const exe = codex.exeInPackage(path.join(config.dataDir, "codex", version, "package"));
+  fs.mkdirSync(path.dirname(exe), { recursive: true });
+  fs.writeFileSync(exe, "");
+  if (finished) fs.writeFileSync(path.join(config.dataDir, "codex", version, ".installed"), "");
+};
+fakeManaged("9.9.8", false);
+assert.equal(ENGINES.gpt.find().source, "npm", "설치가 끝나지 않은 폴더는 쓰지 않음");
+fakeManaged("9.9.9");
+assert.deepEqual([ENGINES.gpt.find().version, ENGINES.gpt.find().source], ["9.9.9", "managed"]);
+fs.rmSync(path.join(config.dataDir, "codex"), { recursive: true, force: true });
+fakeManaged(npm.version);
+assert.equal(ENGINES.gpt.find().source, "managed");
+fs.rmSync(path.join(config.dataDir, "codex"), { recursive: true, force: true });
+ok(`GPT 엔진 찾기: npm ${npm.version} · 받아 둔 것이 새것이거나 같으면 그것`);
+
+const agy = ENGINES.gemini.find();
+assert.ok(agy, "이 PC의 Antigravity를 찾아야 함");
+const agyWithVersion = await ENGINES.gemini.findWithVersion();
+assert.match(agyWithVersion.version, /^\d+\.\d+\.\d+$/);
+ok(`Gemini 엔진 찾기: ${agyWithVersion.version} (${ENGINES.gemini.sourceLabel(agy.source)})`);
 
 // 참고 이미지
 const big = path.join(tmp, "big.png");
@@ -104,108 +126,122 @@ ok("참고 이미지: 파일 이름은 참고이미지 폴더에서 찾음");
 
 // 미리보기
 const pv = await makePreview(big);
-assert.deepEqual([pv.width, pv.height], [3000, 1700]);
-assert.equal(Math.max(pv.previewWidth, pv.previewHeight), 1024);
+assert.deepEqual([pv.width, pv.height, Math.max(pv.previewWidth, pv.previewHeight)], [3000, 1700, 1024]);
 assert.equal((await sharp(Buffer.from(pv.base64, "base64")).metadata()).format, "jpeg");
-ok(`미리보기 ${pv.previewWidth}×${pv.previewHeight} JPEG (원본 3000×1700)`);
+ok(`미리보기 ${pv.previewWidth}×${pv.previewHeight} JPEG`);
 
-// 기록 md
-const md = path.join(tmp, "rec.md");
-writeRecord(md, {
-  baseName: "rec",
+// 기록
+const imgMd = path.join(tmp, "img.md");
+writeImageRecord(imgMd, {
+  baseName: "img",
   createdAt: new Date(),
   durationMs: 61234,
+  engineLabel: "Gemini (Antigravity)",
+  model: "gemini-4-neon-high",
+  effort: "high",
   prompt: "프롬프트 안에 ``` 백틱",
-  codexPrompt: "$imagegen 프롬프트 안에 ``` 백틱",
+  enginePrompt: "지시",
   references: ["C:\\ref.png"],
-  saved: [{ path: "C:\\x\\rec.png", width: 10, height: 20 }],
-  threadId: "abc",
+  saved: [{ path: "C:\\x\\img.png", width: 10, height: 20 }],
+  sessionId: "abc",
   messages: ["완성했습니다."],
   usageText: "토큰: 입력 1 (캐시 0), 출력 2",
-  effort: "high",
-  versions: "gpt-image-bridge 1.2.0 · Codex 0.172.0",
+  versions: "AI 브리지 2.0.0",
 });
-const mdText = fs.readFileSync(md, "utf8");
-assert.match(mdText, /````text\n프롬프트 안에 ``` 백틱\n````/);
-assert.match(mdText, /걸린 시간: 61\.2초/);
-assert.match(mdText, /버전: gpt-image-bridge 1\.2\.0/);
-assert.match(mdText, /토큰: 입력 1 \(캐시 0\), 출력 2/);
-ok("기록 md 작성");
+const imgText = fs.readFileSync(imgMd, "utf8");
+assert.match(imgText, /엔진: Gemini \(Antigravity\) · 모델 gemini-4-neon-high · 추론 high/);
+assert.match(imgText, /````text\n프롬프트 안에 ``` 백틱\n````/);
+const ansMd = path.join(tmp, "ans.md");
+writeAnswerRecord(ansMd, {
+  title: "질문",
+  createdAt: new Date(),
+  question: "Q",
+  answers: [
+    { engineLabel: "GPT (Codex)", effort: "high", durationMs: 1000, usageText: "토큰 1", answer: "답 A" },
+    { engineLabel: "Gemini (Antigravity)", effort: "high", error: "로그인 필요" },
+  ],
+});
+appendReport(ansMd, "비교 결과");
+const ansText = fs.readFileSync(ansMd, "utf8");
+assert.match(ansText, /## GPT \(Codex\)[\s\S]*답 A[\s\S]*## Gemini \(Antigravity\)[\s\S]*> 실패: 로그인 필요[\s\S]*## Claude 비교 보고서\n\n비교 결과/);
+ok("기록 md: 이미지(엔진·모델), 질문답변(엔진별 답·실패), 비교 보고서 붙이기");
 
-// 대기열
+// 대기열: 같은 엔진은 하나씩, 다른 엔진은 동시에
 const order = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const jobs = [30, 5, 1].map((ms, i) =>
-  enqueue(async () => {
-    order.push(`start${i}`);
+const job = (key, ms, name) =>
+  enqueue(key, async () => {
+    order.push(`${name}+`);
     await sleep(ms);
-    order.push(`end${i}`);
-    return i;
-  }),
-);
-assert.deepEqual(jobs.map((j) => j.ahead), [0, 1, 2]);
-assert.deepEqual(await Promise.all(jobs.map((j) => j.result)), [0, 1, 2]);
-assert.deepEqual(order, ["start0", "end0", "start1", "end1", "start2", "end2"]);
-ok("동시 요청은 한 번에 하나씩 순서대로");
+    order.push(`${name}-`);
+  });
+const jobs = [job("gpt", 40, "g1"), job("gpt", 5, "g2"), job("gemini", 5, "m1")];
+assert.equal(isIdle(), false);
+await Promise.all(jobs.map((j) => j.result));
+assert.equal(isIdle(), true);
+assert.ok(order.indexOf("g1-") < order.indexOf("g2+"), "같은 엔진은 차례로");
+assert.ok(order.indexOf("m1+") < order.indexOf("g1-"), "다른 엔진은 동시에");
+ok("대기열: 같은 엔진은 차례로, 다른 엔진은 동시에");
 
-// Codex 찾기: npm 설치본, 받아 둔 것(managed)이 더 새 버전이면 그것, 같은 버전이면 managed
-const npm = npmInstall();
-assert.ok(npm, "이 PC의 npm Codex를 찾아야 함");
-assert.equal(findCodex().source, "npm");
-const fakeManaged = (version, { finished = true } = {}) => {
-  const exe = exeInPackage(path.join(config.codexDir, version, "package"));
-  fs.mkdirSync(path.dirname(exe), { recursive: true });
-  fs.writeFileSync(exe, "");
-  if (finished) fs.writeFileSync(path.join(config.codexDir, version, INSTALLED_MARK), "");
-};
-fakeManaged("9.9.8", { finished: false });
-assert.equal(findCodex().source, "npm", "설치가 끝나지 않은 폴더는 쓰지 않음");
-fakeManaged("9.9.9");
-assert.deepEqual([findCodex().version, findCodex().source], ["9.9.9", "managed"]);
-fs.rmSync(config.codexDir, { recursive: true, force: true });
-fakeManaged(npm.version);
-assert.equal(findCodex().source, "managed");
-fs.rmSync(config.codexDir, { recursive: true, force: true });
-assert.match(findCodex().exe, /codex\.exe$/);
-ok(`Codex 찾기: npm ${npm.version} · 받아 둔 것이 새것이거나 같으면 그것 (Node 불필요)`);
+// 알림
+addNotice("알림 1");
+addNotice("알림 2");
+assert.deepEqual(takeNotices(), ["알림 1", "알림 2"]);
+assert.deepEqual(takeNotices(), []);
+ok("알림: 쌓았다가 다음 응답에 한 번만");
 
-// MCP 서버 연결
-const serverPath = process.argv[2] ?? path.join(root, "launcher", "index.js");
-const client = new Client({ name: "offline-test", version: "1.0.0" });
-await client.connect(
-  new StdioClientTransport({ command: process.execPath, args: [serverPath], env: { ...process.env }, stderr: "ignore" }),
-);
+// MCP 서버
+const launcher = process.argv[2] ?? path.join(root, "launcher", "index.js");
+async function connect(extraEnv = {}) {
+  const client = new Client({ name: "offline-test", version: "1.0.0" });
+  await client.connect(
+    new StdioClientTransport({ command: process.execPath, args: [launcher], env: { ...process.env, ...extraEnv }, stderr: "ignore" }),
+  );
+  return client;
+}
+let client = await connect();
 const { tools } = await client.listTools();
 assert.deepEqual(
   tools.map((t) => t.name).sort(),
-  ["generate_gpt_image", "gpt_image_setup", "gpt_image_status", "list_reference_images", "save_clipboard_image"],
+  ["ai_setup", "ai_status", "ask_ai", "generate_image", "list_reference_images", "save_ai_report", "save_clipboard_image"],
 );
-const gen = tools.find((t) => t.name === "generate_gpt_image");
-assert.deepEqual(gen.inputSchema.required, ["prompt"]);
-assert.deepEqual(gen.inputSchema.properties.reasoning_effort.enum, ["low", "medium", "high", "xhigh"]);
-assert.equal(gen.inputSchema.properties.allow_redraw.type, "boolean");
-ok("서버 연결·도구 5개");
+const gen = tools.find((t) => t.name === "generate_image");
+assert.deepEqual(gen.inputSchema.properties.engine.enum, ["gpt", "gemini"]);
+assert.deepEqual(gen.inputSchema.properties.effort.enum, ["low", "medium", "high", "xhigh", "max"]);
+ok("서버 연결·도구 7개·엔진 선택");
 
-const listed = await client.callTool({ name: "list_reference_images", arguments: {} });
-assert.match(listed.content[0].text, /ref\.png/);
-ok("참고이미지 목록 도구");
-
-const missing = await client.callTool({ name: "generate_gpt_image", arguments: { prompt: "x", reference_paths: ["없는파일.png"] } });
+const call = async (name, args = {}) => (await client.callTool({ name, arguments: args })).content.map((c) => c.text ?? "").join("\n");
+assert.match(await call("list_reference_images"), /ref\.png/);
+const missing = await client.callTool({ name: "generate_image", arguments: { prompt: "x", reference_paths: ["없는파일.png"] } });
 assert.equal(missing.isError, true);
 assert.match(missing.content[0].text, /참고 이미지를 찾을 수 없습니다/);
-ok("없는 참고 이미지는 생성 전에 거절");
+const badReport = await client.callTool({ name: "save_ai_report", arguments: { record_path: imgMd, report: "x" } });
+assert.equal(badReport.isError, true);
+ok("참고 이미지 목록, 없는 참고 이미지 거절, 보고서는 질문답변 폴더에만");
 
-const status = await client.callTool({ name: "gpt_image_status", arguments: {} });
-const st = status.content[0].text;
-assert.ok(st.includes(`gpt-image-bridge 기능: ${config.version}`));
-assert.match(st, /설치된 확장 프로그램\(껍데기\): \d/);
-assert.ok(st.includes("업데이트 받는 곳: https://github.com/m1r4d0r/gpt-image-bridge/releases"));
-assert.ok(st.includes("자동 업데이트: 꺼짐"));
-assert.deepEqual(tools.find((t) => t.name === "gpt_image_setup").inputSchema.properties.action.enum, ["install_codex", "update_codex", "login", "check_update"]);
-assert.match(st, /ChatGPT 로그인: 됨/);
+const st = await call("ai_status");
+for (const line of [
+  `기능 버전: ${config.version}`,
+  "■ GPT (Codex)",
+  "■ Gemini (Antigravity)",
+  "로그인: 로그인됨",
+  "업데이트 받는 곳: https://github.com/m1r4d0r/ai-bridge/releases",
+  "자동 업데이트: 꺼짐",
+]) assert.ok(st.includes(line), `상태에 "${line}"가 있어야 함\n${st}`);
 console.log(st.split("\n").map((l) => "      " + l).join("\n"));
-ok("상태 도구: 버전·로그인 확인");
-
+ok("상태 도구: 두 엔진 버전·로그인·모델·폴더");
 await client.close();
+
+client = await connect({ AI_BRIDGE_ASK: "false" });
+assert.deepEqual(
+  (await client.listTools()).tools.map((t) => t.name).sort(),
+  ["ai_setup", "ai_status", "generate_image", "list_reference_images", "save_clipboard_image"],
+);
+await client.close();
+client = await connect({ AI_BRIDGE_IMAGE: "false" });
+assert.deepEqual((await client.listTools()).tools.map((t) => t.name).sort(), ["ai_setup", "ai_status", "ask_ai", "save_ai_report"]);
+await client.close();
+ok("설정에서 끈 기능의 도구는 보이지 않음");
+
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`\n오프라인 시험 ${passed}개 모두 통과`);

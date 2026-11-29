@@ -1,5 +1,6 @@
 // 서버 전체에서 쓰는 경로와 설정값.
 // 값은 Claude 확장 프로그램 설정 화면 → manifest.json의 env → 여기 순서로 들어온다.
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -9,52 +10,80 @@ const home = os.homedir();
 // 기능 묶음(core)의 최상위 폴더. 확장 프로그램에 들어 있던 것이든 업데이트로 받은 것이든 core.json이 있다.
 const coreRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh"];
+export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
+export const ENGINE_IDS = ["gpt", "gemini"];
 
 /** 설정 칸이 비어 있으면 Claude가 "${user_config.x}"를 그대로 넘기므로 빈 값으로 본다. */
-function envValue(name) {
+export function envValue(name) {
   const v = (process.env[name] ?? "").trim();
   return v === "" || v.includes("${") ? "" : v;
 }
 
-function effortValue() {
-  const v = envValue("GPT_IMAGE_EFFORT").toLowerCase();
-  return EFFORT_LEVELS.includes(v) ? v : "high";
-}
-
-function numberValue(name, fallback, min, max) {
+const flag = (name, fallback = true) => {
+  const v = envValue(name).toLowerCase();
+  return v === "" ? fallback : v !== "false";
+};
+const choice = (name, allowed, fallback) => {
+  const v = envValue(name).toLowerCase();
+  return allowed.includes(v) ? v : fallback;
+};
+const seconds = (name, fallback, min, max) => {
   const n = Number(envValue(name));
-  return Number.isFinite(n) && n > 0 ? Math.min(max, Math.max(min, n)) : fallback;
+  return (Number.isFinite(n) && n > 0 ? Math.min(max, Math.max(min, n)) : fallback) * 1000;
+};
+
+/** Windows "문서" 폴더 (OneDrive 등으로 옮겨져 있으면 그 위치). */
+function documentsDir() {
+  try {
+    const out = execFileSync(
+      "reg.exe",
+      ["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Folders", "/v", "Personal"],
+      { encoding: "utf8", windowsHide: true, timeout: 5000 },
+    );
+    const m = out.match(/Personal\s+REG_\w+\s+(.+)/);
+    if (m && fs.existsSync(m[1].trim())) return m[1].trim();
+  } catch {}
+  return path.join(home, "Documents");
 }
 
-const imageRoot = envValue("GPT_IMAGE_OUTPUT_ROOT") || path.join(home, "Pictures", "gpt-images");
+const root = envValue("AI_BRIDGE_ROOT") || path.join(documentsDir(), "AI 브리지");
+// 프로그램이 쓰는 파일. Store판 Claude는 확장 프로그램이 AppData에 새로 만드는 폴더를 숨은 위치로 돌리므로 사용자 폴더 아래에 둔다.
+const dataDir = envValue("AI_BRIDGE_DATA_DIR") || path.join(home, ".ai-bridge");
 
 export const config = {
   // 기능 묶음(core) 버전
   version: JSON.parse(fs.readFileSync(path.join(coreRoot, "core.json"), "utf8")).version,
 
-  // 이미지 기본 폴더와 그 아래 두 하위 폴더
-  imageRoot,
-  outputsDir: path.join(imageRoot, "결과물"),
-  referencesDir: path.join(imageRoot, "참고이미지"),
+  // 사용자가 보는 폴더
+  root,
+  imagesDir: path.join(root, "이미지"),
+  referencesDir: path.join(root, "참고이미지"),
+  answersDir: path.join(root, "질문답변"),
 
-  // Codex 홈 폴더(로그인·설정). 생성 이미지는 <codexHome>/generated_images/<세션ID>/ 아래에 생긴다
-  codexHome: process.env.CODEX_HOME || path.join(home, ".codex"),
+  // 프로그램 파일
+  dataDir,
+  workRoot: path.join(dataDir, "work"),
+  statePath: path.join(dataDir, "state.json"),
 
-  // 이 확장 프로그램이 직접 받아 두는 Codex 실행 파일 폴더. 확장 프로그램을 업데이트·재설치해도 남는다
-  codexDir:
-    envValue("GPT_IMAGE_CODEX_DIR") ||
-    path.join(process.env.LOCALAPPDATA || path.join(home, "AppData", "Local"), "gpt-image-bridge", "codex"),
+  // 켜고 끄는 기능
+  imageEnabled: flag("AI_BRIDGE_IMAGE"),
+  askEnabled: flag("AI_BRIDGE_ASK"),
 
-  // 기본 추론 강도 (도구 호출마다 바꿀 수 있음)
-  reasoningEffort: effortValue(),
+  defaultEngine: choice("AI_BRIDGE_DEFAULT_ENGINE", ENGINE_IDS, "gpt"),
+  engines: {
+    gpt: {
+      model: envValue("AI_BRIDGE_GPT_MODEL"),
+      effort: choice("AI_BRIDGE_GPT_EFFORT", EFFORT_LEVELS, "high"),
+    },
+    gemini: {
+      model: envValue("AI_BRIDGE_GEMINI_MODEL"),
+      effort: choice("AI_BRIDGE_GEMINI_EFFORT", EFFORT_LEVELS, "high"),
+    },
+  },
 
-  timeoutMs: numberValue("GPT_IMAGE_TIMEOUT_SEC", 300, 60, 900) * 1000,
-
-  autoUpdateCodex: envValue("GPT_IMAGE_AUTO_UPDATE_CODEX") !== "false",
-
-  // 실행마다 만드는 임시 작업 폴더, 업데이트 확인 기록 등 지워져도 되는 파일
-  tempRoot: path.join(os.tmpdir(), "gpt-image-bridge"),
+  imageTimeoutMs: seconds("AI_BRIDGE_IMAGE_TIMEOUT_SEC", 400, 60, 1200),
+  askTimeoutMs: seconds("AI_BRIDGE_ASK_TIMEOUT_SEC", 180, 30, 900),
+  autoUpdateCli: flag("AI_BRIDGE_AUTO_UPDATE_CLI"),
 
   previewMaxSide: 1024,
   previewQuality: 85,

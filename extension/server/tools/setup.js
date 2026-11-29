@@ -1,20 +1,18 @@
-// 도구 gpt_image_status, gpt_image_setup: 상태 확인, Codex 설치·업데이트·로그인, 확장 프로그램 업데이트 확인.
+// 도구 ai_status, ai_setup: 상태 확인, 엔진 설치·업데이트·로그인, 확장 프로그램 업데이트 확인.
 import { z } from "zod";
-import { config } from "../config.js";
-import { findCodex, installedCodexVersion, runCodexShort, spawnCodex } from "../codex.js";
+import { config, ENGINE_IDS } from "../config.js";
+import { ENGINES, findInstall, getEngine } from "../engines/index.js";
 import { enqueue } from "../queue.js";
-import { fetchLatestCodexVersion, installCodex, readState, updateCodexIfDue } from "../codex-updater.js";
+import { engineState } from "../state.js";
 import { errorResponse, startHeartbeat, text } from "./respond.js";
-
-const SOURCE_LABEL = { managed: "이 확장 프로그램이 받은 것", npm: "npm으로 설치된 것" };
 
 export function registerSetupTools(server, ctx) {
   server.registerTool(
-    "gpt_image_status",
+    "ai_status",
     {
-      title: "GPT 이미지 도구 상태",
+      title: "AI 브리지 상태",
       description:
-        "GPT 이미지 도구의 준비 상태를 보여 준다: 이 확장 프로그램과 Codex CLI 버전, 최신 버전, 업데이트 받는 곳, ChatGPT 로그인 여부, 폴더, 설정값. 사용자가 상태·버전을 묻거나 생성이 안 될 때 사용한다.",
+        "AI 브리지의 준비 상태를 보여 준다: 확장 프로그램 버전과 업데이트, 엔진(GPT·Gemini)별 설치·버전·로그인·요금제·쓸 수 있는 모델, 폴더, 설정값. 사용자가 상태·버전·모델을 묻거나 생성이 안 될 때 사용한다.",
       inputSchema: {},
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
@@ -22,43 +20,44 @@ export function registerSetupTools(server, ctx) {
   );
 
   server.registerTool(
-    "gpt_image_setup",
+    "ai_setup",
     {
-      title: "GPT 이미지 도구 설정",
-      description: `GPT 이미지 도구에 필요한 것을 설치하거나 로그인한다. 사용자가 요청했거나 gpt_image_status에서 필요하다고 나왔을 때만 쓴다.
-- install_codex: Codex CLI를 받아 설치 (Node.js 불필요, 약 190MB 내려받기, 1~3분)
-- update_codex: Codex CLI를 최신 버전으로 업데이트
-- login: ChatGPT 로그인 창을 브라우저로 연다 (사용자가 브라우저에서 로그인을 마쳐야 함)
-- check_update: 이 확장 프로그램의 새 버전을 GitHub에서 지금 확인하고, 있으면 받아서 적용`,
-      inputSchema: { action: z.enum(["install_codex", "update_codex", "login", "check_update"]) },
+      title: "AI 브리지 설정",
+      description: `엔진 설치·업데이트·로그인, 확장 프로그램 업데이트 확인. 사용자가 요청했거나 ai_status에서 필요하다고 나왔을 때만 쓴다.
+- install: 엔진 CLI 설치 (gpt: Codex 약 190MB, gemini: Antigravity 약 240MB). Node.js 불필요. 1~3분.
+- update: 엔진 CLI를 최신으로
+- login: 기본 브라우저에 로그인 탭을 연다. 사용자는 브라우저에서 로그인만 하면 된다 (gpt: ChatGPT 유료 계정, gemini: Google 계정)
+- check_update: AI 브리지 확장 프로그램의 새 버전을 GitHub에서 지금 확인하고, 있으면 받아서 적용 (engine 무시)`,
+      inputSchema: {
+        action: z.enum(["install", "update", "login", "check_update"]),
+        engine: z.enum(ENGINE_IDS).optional().describe("gpt 또는 gemini (check_update는 필요 없음)"),
+      },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },
-    async ({ action }, extra) => {
-      const stop = startHeartbeat(extra, action === "login" ? "로그인 준비 중" : "설치 중");
+    async ({ action, engine: engineId }, extra) => {
+      const stop = startHeartbeat(extra, "처리 중");
       try {
-        if (action === "login") return text(await startLogin());
         if (action === "check_update") {
           if (!ctx?.selfUpdate) return text("이 실행 환경에서는 확장 프로그램 업데이트를 확인할 수 없습니다.");
-          return text(await ctx.selfUpdate.checkNow());
+          return text((await ctx.selfUpdate.checkNow()) || "업데이트를 확인했습니다.");
         }
-        const before = installedCodexVersion();
-        const { result } = enqueue(async () => {
-          if (action === "update_codex") {
-            await updateCodexIfDue({ force: true });
-            return installedCodexVersion();
-          }
-          return installCodex("latest");
+        if (!engineId) throw new Error("engine(gpt 또는 gemini)을 정해 주세요.");
+        const engine = getEngine(engineId);
+        if (action === "login") return text(await engine.startLogin());
+        const { result } = enqueue(engine.id, async () => {
+          if (action === "install") return { to: await engine.install("latest") };
+          return engine.update();
         });
-        const after = await result;
-        if (action === "install_codex") {
-          const codex = findCodex();
+        const r = await result;
+        if (action === "install") {
+          const now = await findInstall(engine);
           return text(
-            `Codex CLI ${after} 설치 완료 (${config.codexDir}).` +
-              (codex ? `\n지금 쓰는 Codex: ${codex.version} (${SOURCE_LABEL[codex.source]})` : "") +
-              "\n로그인이 안 되어 있으면 다음 단계: gpt_image_setup action: login",
+            `${engine.label} CLI ${r.to} 설치 완료.` +
+              (now ? `\n지금 쓰는 것: ${now.version ?? "?"} (${engine.sourceLabel(now.source)})` : "") +
+              `\n로그인이 안 되어 있으면 다음 단계: ai_setup (engine: ${engine.id}, action: login)`,
           );
         }
-        return text(before === after ? `Codex CLI ${after}: 이미 최신입니다.` : `Codex CLI를 ${before ?? "없음"} → ${after}(으)로 업데이트했습니다.`);
+        return text(r.from === r.to ? `${engine.label} CLI ${r.to}: 이미 최신입니다.` : `${engine.label} CLI를 ${r.from ?? "없음"} → ${r.to}(으)로 업데이트했습니다.`);
       } catch (err) {
         return errorResponse(err);
       } finally {
@@ -68,62 +67,54 @@ export function registerSetupTools(server, ctx) {
   );
 }
 
-async function statusReport(ctx) {
-  const codex = findCodex();
-  const state = readState();
-  let latest = state.latestCodex ?? null;
-  try {
-    latest = await fetchLatestCodexVersion();
-  } catch {}
-
-  let login = "확인 불가 (Codex 없음)";
-  if (codex) {
-    const r = await runCodexShort(["login", "status"], { codex });
-    const first = r.text.split("\n")[0];
-    login = /logged in/i.test(r.text) && !/not logged in/i.test(r.text) ? `됨 (${first})` : `안 됨 — ${first}`;
+async function engineLines(engine) {
+  const found = await findInstall(engine).catch(() => null);
+  const st = engineState(engine.id);
+  const lines = [`■ ${engine.label}`];
+  if (!found) {
+    lines.push(`- 설치 안 됨 — ai_setup (engine: ${engine.id}, action: install)`);
+    return lines;
   }
-
-  const selfLines = ctx?.selfUpdate ? await ctx.selfUpdate.describe() : [];
-  const lines = [
-    `■ 확장 프로그램`,
-    `- gpt-image-bridge 기능: ${config.version}`,
-    ...(ctx?.launcherVersion ? [`- 설치된 확장 프로그램(껍데기): ${ctx.launcherVersion}`] : []),
-    ...selfLines,
-    `■ Codex CLI`,
-    `- 버전: ${codex ? `${codex.version} (${SOURCE_LABEL[codex.source]})` : "설치 안 됨 — gpt_image_setup action: install_codex"}${latest ? ` · 최신 ${latest}` : ""}`,
-    `- 위치: ${codex ? codex.exe : "-"}`,
-    `- 확장 프로그램이 받아 두는 폴더: ${config.codexDir}`,
-    `- 마지막 업데이트 확인: ${state.lastCheck ? new Date(state.lastCheck).toLocaleString("ko-KR") : "아직 없음"}`,
-    `- ChatGPT 로그인: ${login}`,
-    `■ 폴더`,
-    `- 결과물: ${config.outputsDir}`,
-    `- 참고이미지: ${config.referencesDir}`,
-    `■ 설정 (Claude 설정 → 데스크톱 앱 → 확장 프로그램 관리에서 변경)`,
-    `- 기본 추론 강도: ${config.reasoningEffort}`,
-    `- 제한 시간: ${config.timeoutMs / 1000}초`,
-    `- Codex 자동 업데이트: ${config.autoUpdateCodex ? "켜짐 (하루 한 번 확인)" : "꺼짐"}`,
-  ];
-  return lines.join("\n");
+  const login = await engine.loginStatus().catch((e) => ({ loggedIn: false, text: e.message }));
+  lines.push(
+    `- 버전: ${found.version ?? "?"} (${engine.sourceLabel(found.source)})${st.latest ? ` · 최신 ${st.latest}` : ""}`,
+    `- 위치: ${found.exe}`,
+    `- 로그인: ${login.text}${login.loggedIn ? "" : ` — ai_setup (engine: ${engine.id}, action: login)`}`,
+  );
+  const s = config.engines[engine.id];
+  lines.push(`- 기본 모델: ${s.model || "계정 기본"} · 추론 ${s.effort}`);
+  if (login.loggedIn) {
+    const models = await engine.models().catch(() => null);
+    if (models?.length) lines.push(`- 쓸 수 있는 모델: ${models.map((m) => m.slug).join(", ")}`);
+  }
+  if (engine.autoUpdates) {
+    lines.push(
+      `- 자동 업데이트: ${config.autoUpdateCli ? "켜짐 (하루 한 번)" : "꺼짐"}${st.lastCheck ? ` · 마지막 확인 ${new Date(st.lastCheck).toLocaleString("ko-KR")}` : ""}`,
+    );
+  } else {
+    lines.push("- 자동 업데이트: 엔진이 스스로 함");
+  }
+  return lines;
 }
 
-/** codex login을 띄워 브라우저 로그인 창을 연다. 로그인 주소를 찾으면 함께 돌려준다. */
-function startLogin() {
-  if (!findCodex()) {
-    return Promise.resolve("Codex CLI가 없습니다. 먼저 gpt_image_setup(action: install_codex)로 설치하세요.");
-  }
-  return new Promise((resolve) => {
-    const child = spawnCodex(["login"]);
-    let out = "";
-    const finish = () => {
-      const url = out.match(/https:\/\/\S+/)?.[0];
-      resolve(
-        "브라우저에 ChatGPT 로그인 창을 열었습니다. 로그인을 마친 뒤 gpt_image_status로 확인하세요." +
-          (url ? `\n창이 안 열리면 이 주소를 브라우저에 붙여 넣으세요:\n${url}` : ""),
-      );
-    };
-    child.stdout.on("data", (d) => (out += d));
-    child.stderr.on("data", (d) => (out += d));
-    child.on("error", (err) => resolve(`로그인 창을 열지 못했습니다: ${err.message}`));
-    setTimeout(finish, 6000);
-  });
+async function statusReport(ctx) {
+  const selfLines = ctx?.selfUpdate ? await ctx.selfUpdate.describe() : [];
+  const engineBlocks = await Promise.all(Object.values(ENGINES).map(engineLines));
+  return [
+    "■ AI 브리지",
+    `- 기능 버전: ${config.version}`,
+    ...(ctx?.launcherVersion ? [`- 설치된 확장 프로그램(껍데기): ${ctx.launcherVersion}`] : []),
+    ...selfLines,
+    `- 켜진 기능: ${[config.imageEnabled && "이미지 생성", config.askEnabled && "다른 AI에게 묻기"].filter(Boolean).join(", ") || "없음"}`,
+    `- 기본 이미지 엔진: ${config.defaultEngine}`,
+    ...engineBlocks.flat(),
+    "■ 폴더",
+    `- 이미지: ${config.imagesDir}\\GPT, \\Gemini`,
+    `- 참고이미지: ${config.referencesDir}`,
+    `- 질문답변: ${config.answersDir}`,
+    `- 프로그램 파일: ${config.dataDir}`,
+    "■ 제한 시간",
+    `- 이미지 ${config.imageTimeoutMs / 1000}초 · 질문 ${config.askTimeoutMs / 1000}초`,
+    "(설정 변경: Claude 설정 → 데스크톱 앱 → 확장 프로그램 관리 → AI 브리지 → 구성)",
+  ].join("\n");
 }

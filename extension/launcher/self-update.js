@@ -5,10 +5,10 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-export const DEFAULT_REPO = "m1r4d0r/gpt-image-bridge";
+export const DEFAULT_REPO = "m1r4d0r/ai-bridge";
 // 껍데기와 core 사이의 약속 번호. 껍데기가 제공하는 패키지(node_modules)나 core를 부르는 방식이 바뀌면 올린다.
 // 번호가 다른 core는 받지 않고, 확장 프로그램을 새로 설치하라고 안내한다.
-export const RUNTIME = 1;
+export const RUNTIME = 2;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -42,11 +42,11 @@ export class SelfUpdater {
   constructor({ extRoot }) {
     this.bundledDir = extRoot;
     this.bundledVersion = readCoreInfo(extRoot)?.version ?? "0.0.0";
-    this.repo = envValue("GPT_IMAGE_UPDATE_REPO") || DEFAULT_REPO;
-    this.apiBase = envValue("GPT_IMAGE_UPDATE_API") || "https://api.github.com";
-    this.dir = envValue("GPT_IMAGE_UPDATES_DIR") || path.join(extRoot, "updates");
-    this.enabled = envValue("GPT_IMAGE_AUTO_UPDATE") !== "false";
-    const pin = envValue("GPT_IMAGE_UPDATE_VERSION").replace(/^v/i, "").toLowerCase();
+    this.repo = envValue("AI_BRIDGE_UPDATE_REPO") || DEFAULT_REPO;
+    this.apiBase = envValue("AI_BRIDGE_UPDATE_API") || "https://api.github.com";
+    this.dir = envValue("AI_BRIDGE_UPDATES_DIR") || path.join(extRoot, "updates");
+    this.enabled = envValue("AI_BRIDGE_AUTO_UPDATE") !== "false";
+    const pin = envValue("AI_BRIDGE_UPDATE_VERSION").replace(/^v/i, "").toLowerCase();
     this.pin = pin && pin !== "latest" && /^\d+\.\d+\.\d+$/.test(pin) ? pin : "latest";
     this.checking = null;
   }
@@ -110,7 +110,7 @@ export class SelfUpdater {
         ? `${this.apiBase}/repos/${this.repo}/releases/latest`
         : `${this.apiBase}/repos/${this.repo}/releases/tags/v${this.pin}`;
     const res = await fetch(url, {
-      headers: { Accept: "application/vnd.github+json", "User-Agent": "gpt-image-bridge" },
+      headers: { Accept: "application/vnd.github+json", "User-Agent": "ai-bridge" },
       signal: AbortSignal.timeout(15000),
     });
     if (!res.ok) {
@@ -128,7 +128,7 @@ export class SelfUpdater {
     if ((state.bad ?? []).includes(version)) return { status: "skipped", version };
     if (version === this.bundledVersion) return { status: "use_bundled", version, dir: this.bundledDir };
 
-    const zipName = `gpt-image-bridge-core-${version}.zip`;
+    const zipName = `ai-bridge-core-${version}.zip`;
     const zipAsset = release.assets?.find((a) => a.name === zipName);
     const shaAsset = release.assets?.find((a) => a.name === `${zipName}.sha256`);
     if (!zipAsset || !shaAsset) throw new Error(`릴리스 v${version}에 ${zipName}과 .sha256 파일이 없습니다.`);
@@ -210,7 +210,7 @@ export function removeCoreDir(dir) {
 
 async function download(url) {
   const res = await fetch(url, {
-    headers: { "User-Agent": "gpt-image-bridge", Accept: "application/octet-stream" },
+    headers: { "User-Agent": "ai-bridge", Accept: "application/octet-stream" },
     signal: AbortSignal.timeout(60000),
     redirect: "follow",
   });

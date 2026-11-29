@@ -4,7 +4,7 @@ import { z } from "zod";
 import { config } from "../config.js";
 import { saveClipboardImage } from "../clipboard.js";
 import { listReferenceImages } from "../images.js";
-import { cleanBaseName, nextFreeName, timeStamp } from "../naming.js";
+import { cleanBaseName, nextFreeName } from "../naming.js";
 import { makePreview } from "../preview.js";
 import { errorResponse, text } from "./respond.js";
 
@@ -14,7 +14,7 @@ export function registerReferenceTools(server) {
     {
       title: "클립보드 이미지를 참고이미지 폴더에 저장",
       description: `PC 클립보드에 있는 이미지를 참고이미지 폴더(${config.referencesDir})에 저장하고 미리보기를 돌려준다.
-대화에 붙인 이미지의 PC 파일 경로를 얻을 수 없을 때만 쓴다(경로가 있으면 generate_gpt_image에 그 경로를 바로 넘긴다).
+대화에 붙인 이미지의 PC 파일 경로를 얻을 수 없을 때만 쓴다(경로가 있으면 generate_image에 그 경로를 바로 넘긴다).
 붙일 때 복사한 이미지가 클립보드에 남아 있는 것을 이용한다.
 돌아온 미리보기가 대화에 붙은 이미지와 같은지 반드시 비교하고, 다르면 사용자에게 이미지를 다시 복사해 달라고 한다.`,
       inputSchema: {
@@ -26,7 +26,7 @@ export function registerReferenceTools(server) {
       try {
         const base = nextFreeName(
           config.referencesDir,
-          filename ? cleanBaseName(filename) : `clipboard_${timeStamp()}`,
+          cleanBaseName(filename, "clipboard"),
         );
         const saved = await saveClipboardImage(path.join(config.referencesDir, `${base}.png`));
         if (saved.kind === "none") {
@@ -59,7 +59,7 @@ export function registerReferenceTools(server) {
     "list_reference_images",
     {
       title: "참고이미지 폴더 목록",
-      description: `참고이미지 폴더(${config.referencesDir})의 이미지 목록을 최근 것부터 보여 준다. 여기 있는 파일은 generate_gpt_image의 reference_paths에 파일 이름만으로 쓸 수 있다.`,
+      description: `참고이미지 폴더(${config.referencesDir})의 이미지 목록을 최근 것부터 보여 준다. 여기 있는 파일은 generate_image의 reference_paths에 파일 이름만으로 쓸 수 있다.`,
       inputSchema: {},
       annotations: { readOnlyHint: true, openWorldHint: false },
     },

@@ -1,7 +1,7 @@
 // 확장 프로그램 소스(extension/)로 릴리스 파일을 만든다.
-//   dist/release-<버전>/gpt-image-bridge-<버전>.mcpb          처음 설치용 (껍데기 + core + 패키지)
-//   dist/release-<버전>/gpt-image-bridge-core-<버전>.zip      자동 업데이트용 core
-//   dist/release-<버전>/gpt-image-bridge-core-<버전>.zip.sha256
+//   dist/release-<버전>/ai-bridge-<버전>.mcpb          처음 설치용 (껍데기 + core + 패키지)
+//   dist/release-<버전>/ai-bridge-core-<버전>.zip      자동 업데이트용 core
+//   dist/release-<버전>/ai-bridge-core-<버전>.zip.sha256
 // 실행: node scripts/build.mjs
 import { execFileSync, execSync } from "node:child_process";
 import crypto from "node:crypto";
@@ -27,7 +27,7 @@ fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(out, { recursive: true });
 
 // 1) core zip: core.json + server/
-const coreZip = path.join(out, `gpt-image-bridge-core-${version}.zip`);
+const coreZip = path.join(out, `ai-bridge-core-${version}.zip`);
 const windowsTar = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe");
 execFileSync(windowsTar, ["-a", "-c", "-f", coreZip, "-C", src, "core.json", "server"], { stdio: "inherit" });
 const sha = crypto.createHash("sha256").update(fs.readFileSync(coreZip)).digest("hex");
@@ -42,7 +42,7 @@ for (const item of ["manifest.json", "package.json", "core.json", "icon.png", "l
 const run = (cmd, cwd) => execSync(cmd, { cwd, stdio: "inherit" });
 run("npm install --omit=dev --no-audit --no-fund --no-package-lock", stage);
 run(`npx -y ${MCPB_CLI} validate manifest.json`, stage);
-const mcpb = path.join(out, `gpt-image-bridge-${version}.mcpb`);
+const mcpb = path.join(out, `ai-bridge-${version}.mcpb`);
 run(`npx -y ${MCPB_CLI} pack . "${mcpb}"`, stage);
 fs.rmSync(stage, { recursive: true, force: true });
 

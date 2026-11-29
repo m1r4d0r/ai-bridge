@@ -1,23 +1,33 @@
-// 도구 응답 공통: 오류 응답, 진행 알림.
+// 도구 응답 공통: 오류 응답, 알림 붙이기, 진행 알림.
+import { takeNotices } from "../state.js";
 
 const KIND_LABEL = {
-  no_node: "Node.js 없음",
-  not_installed: "Codex CLI 없음",
+  not_installed: "설치 안 됨",
+  not_logged_in: "로그인 필요",
   login: "로그인 만료",
   quota: "사용 한도 초과",
+  plan: "요금제에서 지원 안 함",
   timeout: "시간 초과",
   no_image: "이미지 없음",
-  codex_error: "Codex 오류",
+  engine_error: "엔진 오류",
 };
 
 const KIND_HINT = {
-  login: "gpt_image_setup 도구(action: login)로 다시 로그인한 뒤 재시도하세요.",
-  quota: "ChatGPT 구독의 사용 한도에 걸렸습니다. 한도가 풀린 뒤 재시도하세요.",
+  login: "ai_setup (action: login)으로 다시 로그인한 뒤 재시도하세요.",
+  not_logged_in: "ai_setup (action: login)으로 로그인하세요. 브라우저에서 로그인만 하면 됩니다.",
+  quota: "구독의 사용 한도에 걸렸습니다. 한도가 풀린 뒤 재시도하거나 다른 엔진을 쓰세요.",
   timeout: "프롬프트를 단순하게 하거나 잠시 뒤 재시도하세요.",
 };
 
 export function text(content) {
-  return { content: [{ type: "text", text: content }] };
+  return withNotices({ content: [{ type: "text", text: content }] });
+}
+
+/** 쌓여 있던 알림(업데이트·로그인 완료 등)을 응답 끝에 붙인다. */
+export function withNotices(result) {
+  const notices = takeNotices();
+  if (!notices.length) return result;
+  return { ...result, content: [...result.content, { type: "text", text: notices.join("\n") }] };
 }
 
 export function errorResponse(err) {
@@ -25,8 +35,8 @@ export function errorResponse(err) {
   const label = KIND_LABEL[kind] ?? "입력 오류";
   const parts = [`[${label}] ${err.message}`];
   if (KIND_HINT[kind]) parts.push(KIND_HINT[kind]);
-  if (err.detail) parts.push(`Codex 출력:\n${err.detail}`);
-  return { isError: true, content: [{ type: "text", text: parts.join("\n\n") }] };
+  if (err.detail) parts.push(`엔진 출력:\n${err.detail}`);
+  return withNotices({ isError: true, content: [{ type: "text", text: parts.join("\n\n") }] });
 }
 
 /** 클라이언트가 진행 알림을 받겠다고 했으면 15초마다 진행 상황을 보낸다. */

@@ -1,38 +1,35 @@
-// npm 없이 Codex를 받아 설치하는 시험 (실제로 약 190MB를 내려받는다).
-// 실행: node test/install-test.js <설치할 폴더>
-//   예) node test/install-test.js %TEMP%\gib-codex  → 이후 GPT_IMAGE_CODEX_DIR=그 폴더로 live-test를 돌리면
-//       받아 둔 Codex로 생성까지 확인할 수 있다.
+// 엔진 CLI를 Node·npm 없이 받아 설치하는 시험 (실제로 내려받는다: Codex 약 190MB, Antigravity).
+// 실행: node test/install-test.js <빈 폴더> [gpt|gemini|all]
+//   설치 위치는 <빈 폴더>\codex, <빈 폴더>\agy (AI_BRIDGE_DATA_DIR로 씀). 실제 사용 위치는 건드리지 않는다.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-const dir = process.argv[2];
-assert.ok(dir, "설치할 폴더를 넘겨 주세요");
-process.env.GPT_IMAGE_CODEX_DIR = path.resolve(dir);
+const [dir, which = "all"] = process.argv.slice(2);
+assert.ok(dir, "설치할 빈 폴더를 넘겨 주세요");
+process.env.AI_BRIDGE_DATA_DIR = path.resolve(dir);
 
-const { config } = await import("../server/config.js");
-const { installCodex, fetchLatestCodexVersion } = await import("../server/codex-updater.js");
-const { findCodex, managedInstalls, runCodexShort } = await import("../server/codex.js");
+const { runShort } = await import("../server/engines/common.js");
+const codex = (await import("../server/engines/codex.js")).default;
+const agy = (await import("../server/engines/antigravity.js")).default;
 
-const latest = await fetchLatestCodexVersion();
-console.log(`최신 Codex ${latest} 설치 → ${config.codexDir}`);
-const started = Date.now();
-const installed = await installCodex("latest", {
-  onProgress: (mb, total) => process.stdout.write(`  ${mb}/${total}MB\r`),
-});
-const sec = ((Date.now() - started) / 1000).toFixed(0);
-assert.equal(installed, latest);
+if (which === "all" || which === "gpt") {
+  const t = Date.now();
+  const v = await codex.install("latest");
+  const found = codex.find();
+  assert.equal(found.source, "managed", "같은 버전이면 받아 둔 것을 써야 함");
+  const check = await runShort(found.exe, ["--version"]);
+  assert.ok(check.text.includes(v));
+  assert.ok(!fs.readdirSync(path.join(dir, "codex")).some((n) => n.endsWith(".tgz")), "압축 파일이 남지 않아야 함");
+  console.log(`GPT(Codex) ${v} 설치 (${((Date.now() - t) / 1000).toFixed(0)}초): ${found.exe}`);
+}
 
-const managed = managedInstalls();
-assert.equal(managed[0].version, latest);
-assert.ok(fs.existsSync(managed[0].exe));
-const found = findCodex();
-assert.equal(found.source, "managed", "같은 버전이면 받아 둔 것을 써야 함");
-const v = await runCodexShort(["--version"], { codex: found });
-assert.ok(v.ok && v.text.includes(latest), v.text);
-const login = await runCodexShort(["login", "status"], { codex: found });
-console.log(`\n설치 완료 (${sec}초): ${found.exe}`);
-console.log(`codex --version: ${v.text.split("\n")[0]}`);
-console.log(`login status: ${login.text.split("\n")[0]}`);
-assert.ok(!fs.readdirSync(config.codexDir).some((n) => n.endsWith(".tgz")), "내려받은 압축 파일이 남지 않아야 함");
+if (which === "all" || which === "gemini") {
+  const t = Date.now();
+  const v = await agy.install();
+  const found = await agy.findWithVersion();
+  assert.equal(found.source, "managed");
+  assert.equal(found.version, v);
+  console.log(`Gemini(Antigravity) ${v} 설치 (${((Date.now() - t) / 1000).toFixed(0)}초): ${found.exe}`);
+}
 console.log("설치 시험 통과");

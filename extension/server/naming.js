@@ -16,20 +16,22 @@ export function timeStamp(d = new Date()) {
   );
 }
 
-/** 지정 폴더가 없으면 결과물\YYYY-MM-DD. 상대 경로는 결과물 폴더 아래로 본다. */
-export function resolveFolder(folder, now = new Date()) {
+/** 이미지 저장 폴더: 지정이 없으면 이미지\<엔진 폴더>. 상대 경로는 그 엔진 폴더 아래로 본다. */
+export function resolveImageFolder(engineFolder, folder) {
+  const base = path.join(config.imagesDir, engineFolder);
   const raw = stripQuotes(folder);
-  if (!raw) return path.join(config.outputsDir, dateStamp(now));
-  return path.isAbsolute(raw) ? path.normalize(raw) : path.join(config.outputsDir, raw);
+  if (!raw) return base;
+  return path.isAbsolute(raw) ? path.normalize(raw) : path.join(base, raw);
 }
 
-/** 파일 이름에 쓸 수 없는 글자를 _로 바꾸고, 붙어 온 확장자는 뗀다. */
-export function cleanBaseName(filename, now = new Date()) {
+/** 파일 이름에 쓸 수 없는 글자를 _로 바꾸고, 붙어 온 확장자는 뗀다. 없으면 <prefix>_YYYYMMDD_HHMMSS. */
+export function cleanBaseName(filename, prefix, now = new Date()) {
+  const fallback = `${prefix}_${timeStamp(now)}`;
   let name = stripQuotes(filename);
-  if (!name) return `gpt_${timeStamp(now)}`;
+  if (!name) return fallback;
   name = name.replace(/\.(png|jpe?g|webp|md)$/i, "");
   name = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/[. ]+$/, "").trim();
-  return name || `gpt_${timeStamp(now)}`;
+  return name || fallback;
 }
 
 const OCCUPYING_EXT = [".png", ".jpg", ".jpeg", ".webp", ".md"];
@@ -43,6 +45,17 @@ export function nextFreeName(folder, base) {
     if (!taken(candidate)) return candidate;
   }
   throw new Error(`"${base}" 이름의 버전이 너무 많습니다 (v999 초과).`);
+}
+
+/** 질문 기록 파일 이름: 2026-11-29_1503_<질문 앞부분>. */
+export function answerBaseName(question, now = new Date()) {
+  const head = String(question)
+    .replace(/\s+/g, " ")
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, "")
+    .trim()
+    .slice(0, 30)
+    .replace(/[. ]+$/, "");
+  return `${dateStamp(now)}_${pad(now.getHours())}${pad(now.getMinutes())}_${head || "질문"}`;
 }
 
 export function stripQuotes(value) {

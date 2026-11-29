@@ -88,7 +88,7 @@ export class CoreHost {
 
   afterCall() {
     if (this.pending) this.trySwap();
-    else if (this.updater.isDue()) this.checkAndApply().catch((err) => console.error("[gpt-image-bridge] 업데이트 확인 실패:", err.message));
+    else if (this.updater.isDue()) this.checkAndApply().catch((err) => console.error("[ai-bridge] 업데이트 확인 실패:", err.message));
   }
 
   /** 새 버전을 확인하고, 받았으면 작업이 없을 때 적용한다. 결과를 한 줄로 돌려준다. */
@@ -143,11 +143,11 @@ export class CoreHost {
     try {
       await this.load(dir, source);
       this.updater.markActive(source === "bundled" ? null : version);
-      this.notices.push(`GPT 이미지 확장 프로그램 기능을 ${from} → ${version}(으)로 업데이트했습니다.`);
-      console.error(`[gpt-image-bridge] core ${from} → ${version} 적용`);
+      this.notices.push(`AI 브리지 기능을 ${from} → ${version}(으)로 업데이트했습니다.`);
+      console.error(`[ai-bridge] core ${from} → ${version} 적용`);
       return { ok: true, from, to: version };
     } catch (err) {
-      console.error(`[gpt-image-bridge] core ${version} 적용 실패:`, err);
+      console.error(`[ai-bridge] core ${version} 적용 실패:`, err);
       if (source !== "bundled") this.updater.markBad(version);
       this.notices.push(`새 버전 ${version} 적용에 실패해 ${from}을(를) 계속 씁니다: ${err.message}`);
       return { ok: false, from, to: version };

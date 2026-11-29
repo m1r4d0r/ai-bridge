@@ -34,21 +34,21 @@ function makeCore(version, runtime, { breakSha = false } = {}) {
   const dir = path.join(tmp, `core-${version}`);
   fs.cpSync(path.join(root, "server"), path.join(dir, "server"), { recursive: true });
   fs.writeFileSync(path.join(dir, "core.json"), JSON.stringify({ version, runtime }));
-  const name = `gpt-image-bridge-core-${version}.zip`;
+  const name = `ai-bridge-core-${version}.zip`;
   const zip = path.join(files, name);
   execFileSync(WINDOWS_TAR, ["-a", "-c", "-f", zip, "-C", dir, "core.json", "server"]);
   const sha = breakSha ? "0".repeat(64) : crypto.createHash("sha256").update(fs.readFileSync(zip)).digest("hex");
   fs.writeFileSync(`${zip}.sha256`, `${sha}  ${name}\n`);
 }
-makeCore("9.9.7", 1, { breakSha: true });
-makeCore("9.9.8", 2);
-makeCore("9.9.9", 1);
+makeCore("9.9.7", 2, { breakSha: true });
+makeCore("9.9.8", 3);
+makeCore("9.9.9", 2);
 
 let latest = "9.9.7";
 const server = http.createServer((req, res) => {
   const base = `http://127.0.0.1:${server.address().port}`;
   if (req.url === "/repos/test/repo/releases/latest") {
-    const name = `gpt-image-bridge-core-${latest}.zip`;
+    const name = `ai-bridge-core-${latest}.zip`;
     res.setHeader("Content-Type", "application/json");
     return res.end(
       JSON.stringify({
@@ -78,12 +78,13 @@ async function connect(extraEnv = {}) {
       args: [launcherPath],
       env: {
         ...process.env,
-        GPT_IMAGE_UPDATE_API: `http://127.0.0.1:${server.address().port}`,
-        GPT_IMAGE_UPDATE_REPO: "test/repo",
-        GPT_IMAGE_UPDATES_DIR: updatesDir,
-        GPT_IMAGE_OUTPUT_ROOT: path.join(tmp, "images"),
-        GPT_IMAGE_AUTO_UPDATE_CODEX: "false",
-        GPT_IMAGE_AUTO_UPDATE: "true",
+        AI_BRIDGE_UPDATE_API: `http://127.0.0.1:${server.address().port}`,
+        AI_BRIDGE_UPDATE_REPO: "test/repo",
+        AI_BRIDGE_UPDATES_DIR: updatesDir,
+        AI_BRIDGE_ROOT: path.join(tmp, "AI 브리지"),
+        AI_BRIDGE_AUTO_UPDATE_CLI: "false",
+        AI_BRIDGE_DATA_DIR: path.join(tmp, "data"),
+        AI_BRIDGE_AUTO_UPDATE: "true",
         ...extraEnv,
       },
       stderr: "ignore",
@@ -94,36 +95,36 @@ async function connect(extraEnv = {}) {
 const callText = async (client, name, args = {}) =>
   (await client.callTool({ name, arguments: args })).content.map((c) => c.text ?? "").join("\n");
 const featureVersion = async (client) =>
-  (await callText(client, "gpt_image_status")).match(/gpt-image-bridge 기능: (\S+)/)[1];
+  (await callText(client, "ai_status")).match(/기능 버전: (\S+)/)[1];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 let client = await connect();
 await sleep(1500); // 시작할 때 자동 확인이 끝나기를 기다림
 assert.equal(await featureVersion(client), bundledVersion);
 
-let msg = await callText(client, "gpt_image_setup", { action: "check_update" });
+let msg = await callText(client, "ai_setup", { action: "check_update" });
 assert.match(msg, /확인값이 맞지 않아/);
 assert.equal(await featureVersion(client), bundledVersion);
 ok("확인값이 틀린 파일은 적용하지 않음");
 
 latest = "9.9.8";
-msg = await callText(client, "gpt_image_setup", { action: "check_update" });
+msg = await callText(client, "ai_setup", { action: "check_update" });
 assert.match(msg, /새로 설치해야/);
 assert.equal(await featureVersion(client), bundledVersion);
-ok("약속 번호가 다른 core는 재설치 안내만");
+ok("약속 번호(runtime)가 다른 core는 재설치 안내만");
 
 latest = "9.9.9";
 const before = client.listChangedCount;
-msg = await callText(client, "gpt_image_setup", { action: "check_update" });
+msg = await callText(client, "ai_setup", { action: "check_update" });
 assert.match(msg, new RegExp(`${bundledVersion} → 9\\.9\\.9`));
 assert.equal(await featureVersion(client), "9.9.9");
-const status = await callText(client, "gpt_image_status");
+const status = await callText(client, "ai_status");
 assert.match(status, /지금 쓰는 기능: 9\.9\.9 \(GitHub에서 받은 업데이트\)/);
 await sleep(300);
 assert.ok(client.listChangedCount > before, "도구 목록 변경 알림이 와야 함");
-assert.equal((await client.listTools()).tools.length, 5);
-assert.match(await callText(client, "gpt_image_setup", { action: "check_update" }), /최신 상태/);
-ok("새 버전 9.9.9를 받자마자 교체, 도구 목록 변경 알림, 도구 5개 유지");
+assert.equal((await client.listTools()).tools.length, 7);
+assert.match(await callText(client, "ai_setup", { action: "check_update" }), /최신 상태/);
+ok("새 버전 9.9.9를 받자마자 교체, 도구 목록 변경 알림, 도구 7개 유지");
 await client.close();
 
 client = await connect();
@@ -131,9 +132,9 @@ assert.equal(await featureVersion(client), "9.9.9");
 ok("다시 시작해도 받아 둔 9.9.9로 시작");
 await client.close();
 
-client = await connect({ GPT_IMAGE_UPDATE_VERSION: bundledVersion });
+client = await connect({ AI_BRIDGE_UPDATE_VERSION: bundledVersion });
 assert.equal(await featureVersion(client), bundledVersion);
-assert.match(await callText(client, "gpt_image_status"), new RegExp(`받을 버전: ${bundledVersion.replace(/\./g, "\\.")} 고정`));
+assert.match(await callText(client, "ai_status"), new RegExp(`받을 버전: ${bundledVersion.replace(/\./g, "\\.")} 고정`));
 ok(`받을 버전을 ${bundledVersion}으로 고정하면 설치 파일의 기능을 씀`);
 await client.close();
 
