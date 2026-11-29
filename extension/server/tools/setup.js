@@ -3,7 +3,7 @@ import { z } from "zod";
 import { DEFAULT_ACCOUNT, accountExists, accountName, defaultAccount, removeAccount, setDefaultAccount } from "../accounts.js";
 import { config, ENGINE_IDS } from "../config.js";
 import { ENGINES, findInstall, getEngine } from "../engines/index.js";
-import { enqueue } from "../queue.js";
+import { exclusive } from "../queue.js";
 import { engineState } from "../state.js";
 import { errorResponse, startHeartbeat, text } from "./respond.js";
 
@@ -58,15 +58,13 @@ export function registerSetupTools(server, ctx) {
           return text(`${engine.label}의 기본 계정을 "${name}"(으)로 바꿨습니다.`);
         }
         if (action === "remove_account") {
-          const { result } = enqueue(engine.id, () => removeAccount(engine.id, name));
-          await result;
+          await exclusive(engine.id, () => removeAccount(engine.id, name));
           return text(`${engine.label} 계정 "${name}"을 지웠습니다.`);
         }
-        const { result } = enqueue(engine.id, async () => {
+        const r = await exclusive(engine.id, async () => {
           if (action === "install") return { to: await engine.install("latest") };
           return engine.update();
         });
-        const r = await result;
         if (action === "install") {
           const now = await findInstall(engine);
           return text(

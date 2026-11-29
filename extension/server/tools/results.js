@@ -1,69 +1,81 @@
-// 작업 결과를 도구 응답으로 바꾸기 (generate_image·ask_ai가 바로 끝났을 때와 get_job이 같이 쓴다).
+// 작업에서 새로 도착한 결과를 도구 응답으로 바꾸기 (generate_image·ask_ai·get_job이 같이 쓴다).
+// 엔진마다 "○○ 도착"으로 하나씩 보여 주고, 남은 것이 있으면 get_job으로 이어 받으라고 알린다.
 import { config } from "../config.js";
-import { elapsedSec } from "../jobs/registry.js";
+import { secondsSince, takeNews } from "../jobs/registry.js";
 import { markReturned } from "../record.js";
 import { versionLine } from "../version.js";
-import { errorResponse, text, withNotices } from "./respond.js";
+import { formatError, withNotices } from "./respond.js";
 
-/** 이미지 작업 결과. 처음 돌려줄 때 기록에 "결과 반환" 시각을 채운다. */
-export async function imageResult(job) {
-  if (job.status === "failed") return errorResponse(job.error);
-  const out = job.result;
-  if (!job.returned) {
-    markReturned(out.mdPath, job.requestedAt);
-    job.returned = true;
-  }
+const sec = (ms) => `${Math.round(ms / 1000)}초`;
+
+/** 이미지 하나가 도착했을 때의 내용 (그림 + 설명). */
+async function imageArrival(job, item) {
+  const out = item.value;
+  markReturned(out.mdPath, job.requestedAt);
   const content = out.saved.map((s) => ({ type: "image", data: s.preview.base64, mimeType: "image/jpeg" }));
   for (const s of out.saved) for (const small of s.smalls ?? []) content.push({ type: "image", data: small.base64, mimeType: "image/png" });
   const t = out.timing;
   const lines = [
-    `생성 완료 · ${out.engine.label} · 계정 ${out.account}${out.model ? ` · ${out.model}` : ""} · 추론 ${out.effort}`,
-    `시간: 엔진 보고 ${(out.durationMs / 1000).toFixed(0)}초 · 엔진 실행 ${((t.engineEnd - t.engineStart) / 1000).toFixed(0)}초 · 요청부터 ${elapsedSec(job)}초`,
+    `■ ${out.engine.folder} 그림 도착 · ${out.engine.label} · 계정 ${out.account}${out.model ? ` · ${out.model}` : ""} · 추론 ${out.effort}`,
+    `시간: 엔진 보고 ${sec(out.durationMs)} · 엔진 실행 ${sec(t.engineEnd - t.engineStart)} · 요청부터 ${secondsSince(job, item.finishedAt)}초`,
   ];
   for (const s of out.saved) {
-    lines.push(`저장: ${s.path}`, `원본 해상도: ${s.width}×${s.height}`);
+    lines.push(`저장: ${s.path} (${s.width}×${s.height})`);
     if (s.smalls?.length) lines.push(`작은 사본: ${s.smalls.map((x) => `${x.size}px`).join(", ")} (원본 옆 <이름>_<크기>px.png)`);
   }
   lines.push(`기록: ${out.mdPath}`);
   if (out.renamed) lines.push(`같은 이름이 있어 "${out.renamed.from}" 대신 "${out.renamed.to}"로 저장했습니다.`);
-  lines.push(`미리보기는 긴 변 ${config.previewMaxSide}px JPEG이고, 원본은 위 경로의 파일입니다.`);
   if (out.usageText) lines.push(out.usageText);
-  lines.push(await versionLine());
   content.push({ type: "text", text: lines.join("\n") });
-  return withNotices({ content });
+  return content;
 }
 
-function answerBlock(a) {
-  const head = `■ ${a.engineLabel}${a.model ? ` (${a.model})` : ""}`;
+/** 답 하나가 도착했을 때의 글. */
+function answerArrival(job, item) {
+  const a = item.value;
+  const head = `■ ${a.engineName} 답 도착 · ${a.engineLabel}${a.model ? ` (${a.model})` : ""}`;
   if (a.error) return `${head}\n[실패] ${a.error}`;
-  const meta = [`${(a.durationMs / 1000).toFixed(0)}초`, a.usageText].filter(Boolean).join(" · ");
+  const meta = [`${sec(a.durationMs)}`, `요청부터 ${secondsSince(job, item.finishedAt)}초`, a.usageText].filter(Boolean).join(" · ");
   return `${head} — ${meta}\n${a.answer.trim()}`;
 }
 
-/** 질문 작업 결과. */
-export function askResult(job) {
-  if (job.status === "failed") return errorResponse(job.error);
-  const r = job.result;
-  if (!job.returned) {
-    markReturned(r.mdPath, job.requestedAt);
-    job.returned = true;
+/** 새로 도착한 결과로 응답을 만든다. 새 결과가 없으면 진행 상황만. */
+export async function newsResponse(job) {
+  // 모든 엔진이 끝났으면 마지막 정리(질문 기록 쓰기)까지 마친 뒤 한 번에 돌려준다
+  if (job.items.every((it) => it.status !== "running")) await job.donePromise;
+  const { fresh, waiting, allDone, final } = takeNews(job);
+  const content = [];
+  for (const item of fresh) {
+    if (item.status === "failed") {
+      content.push({ type: "text", text: `■ ${item.label} 실패\n${formatError(item.error)}` });
+    } else if (job.type === "image") {
+      content.push(...(await imageArrival(job, item)));
+    } else {
+      content.push({ type: "text", text: answerArrival(job, item) });
+    }
   }
-  return text(
-    `${r.answers.map(answerBlock).join("\n\n")}\n\n(요청부터 ${elapsedSec(job)}초)\n기록: ${r.mdPath}\n(비교 보고서를 쓴 뒤 save_ai_report로 이 파일에 붙여 저장하세요.)`,
-  );
+
+  const footer = [];
+  if (!fresh.length && !allDone) footer.push(`⏳ 아직 진행 중입니다 (요청부터 ${secondsSince(job)}초).`);
+  if (waiting.length) {
+    footer.push(
+      `아직 기다리는 중: ${waiting.map((w) => w.label).join(", ")}`,
+      `받은 결과를 사용자에게 먼저 보여 준 뒤, get_job (job_id: "${job.id}")으로 다음 결과를 받으세요.`,
+    );
+  }
+  if (allDone && job.type === "ask" && final?.mdPath) {
+    markReturned(final.mdPath, job.requestedAt);
+    footer.push(
+      `모든 답 도착 (요청부터 ${secondsSince(job)}초). 기록: ${final.mdPath}`,
+      "이제 Claude 자신의 답도 더해 공통점·차이·추천을 정리한 비교 보고서를 쓰고, save_ai_report로 이 기록 파일에 붙여 저장하세요.",
+    );
+  }
+  if (allDone && job.type === "image" && job.items.length > 1) footer.push(`모든 그림 도착 (요청부터 ${secondsSince(job)}초).`);
+  if (allDone && job.type === "image" && job.items.some((it) => it.status === "done")) footer.push(await versionLine());
+  if (footer.length) content.push({ type: "text", text: footer.join("\n") });
+
+  const onlyFailures = fresh.length > 0 && fresh.every((it) => it.status === "failed") && !waiting.length && allDone;
+  return withNotices({ ...(onlyFailures && job.items.every((it) => it.status === "failed") ? { isError: true } : {}), content });
 }
 
-/** 아직 진행 중인 작업: 번호와 지금까지 나온 결과(먼저 끝난 엔진의 답). */
-export function pendingResult(job) {
-  const lines = [`⏳ 아직 진행 중입니다 (${elapsedSec(job)}초 경과). 작업 번호: ${job.id}`, `작업: ${job.label}`];
-  const done = Object.values(job.partial.answers ?? {});
-  if (done.length) {
-    lines.push("", "먼저 끝난 답:", "", done.map(answerBlock).join("\n\n"));
-    const waiting = (job.partial.engines ?? []).filter((id) => !job.partial.answers[id]);
-    if (waiting.length) lines.push("", `기다리는 엔진: ${waiting.join(", ")}`);
-  }
-  lines.push("", `get_job (job_id: "${job.id}")으로 결과를 받아 가세요. 이미 시작된 작업은 대화를 멈춰도 끝까지 진행되어 폴더에 저장됩니다.`);
-  return text(lines.join("\n"));
-}
-
-export const resultFor = (job) => (job.type === "image" ? imageResult(job) : askResult(job));
+export const WAIT_NOTE = `결과는 도착하는 대로 돌려준다: 다음 결과가 올 때까지만 기다리고(최대 ${config.responseWaitMs / 1000}초), 남은 결과가 있으면 응답에 작업 번호가 있다 → 받은 것을 사용자에게 먼저 보여 주고 get_job으로 이어 받는다.`;

@@ -30,13 +30,18 @@ export function withNotices(result) {
   return { ...result, content: [...result.content, { type: "text", text: notices.join("\n") }] };
 }
 
-export function errorResponse(err) {
-  const kind = err.kind ?? "input";
+/** 오류를 사람이 읽을 글로: [종류] 내용 + 해결 방법 + 엔진 출력. */
+export function formatError(err) {
+  const kind = err?.kind ?? "input";
   const label = KIND_LABEL[kind] ?? "입력 오류";
-  const parts = [`[${label}] ${err.message}`];
+  const parts = [`[${label}] ${err?.message ?? err}`];
   if (KIND_HINT[kind]) parts.push(KIND_HINT[kind]);
-  if (err.detail) parts.push(`엔진 출력:\n${err.detail}`);
-  return withNotices({ isError: true, content: [{ type: "text", text: parts.join("\n\n") }] });
+  if (err?.detail) parts.push(`엔진 출력:\n${err.detail}`);
+  return parts.join("\n\n");
+}
+
+export function errorResponse(err) {
+  return withNotices({ isError: true, content: [{ type: "text", text: formatError(err) }] });
 }
 
 /** 클라이언트가 진행 알림을 받겠다고 했으면 15초마다 진행 상황을 보낸다. */

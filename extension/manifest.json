@@ -3,7 +3,7 @@
   "manifest_version": "0.3",
   "name": "ai-bridge",
   "display_name": "AI 브리지 (GPT·Gemini)",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "ChatGPT·Google 구독 로그인으로 GPT·Gemini 이미지를 만들고, 같은 질문을 여러 AI에게 물어 비교합니다. API 키가 필요 없습니다.",
   "long_description": "PC의 Codex CLI(ChatGPT 로그인)와 Antigravity CLI(Google 로그인)를 Claude에서 씁니다.\n\n- 이미지 생성: \"GPT로 그려 줘\"(ChatGPT 유료 구독) / \"제미나이로 그려 줘\"(Google 계정, 무료도 가능)\n- 다른 AI에게 묻기: 같은 질문을 GPT·Gemini에 보내고 Claude가 비교 보고서를 씁니다.\n- 결과는 문서\\AI 브리지 폴더(이미지\\GPT, 이미지\\Gemini, 참고이미지, 질문답변)에 남습니다.\n- 처음 쓸 때 대화에서 \"AI 브리지 상태 확인해 줘\"라고 하면 엔진 설치와 브라우저 로그인을 안내합니다. Node.js는 필요 없습니다.\n- 새 버전은 GitHub 릴리스(https://github.com/m1r4d0r/ai-bridge/releases)에서 자동으로 받아 적용합니다.",
   "author": {
@@ -45,7 +45,7 @@
   "tools": [
     {
       "name": "generate_image",
-      "description": "GPT 또는 Gemini로 이미지를 만들어 PC에 저장하고 미리보기를 돌려줍니다."
+      "description": "GPT·Gemini로 이미지를 만들어 PC에 저장하고, 먼저 완성된 것부터 보여 줍니다."
     },
     {
       "name": "save_clipboard_image",
@@ -57,7 +57,7 @@
     },
     {
       "name": "ask_ai",
-      "description": "같은 질문을 GPT·Gemini에 보내 답을 모읍니다."
+      "description": "같은 질문을 GPT·Gemini에 보내 답이 오는 대로 받습니다."
     },
     {
       "name": "save_ai_report",
@@ -65,7 +65,7 @@
     },
     {
       "name": "get_job",
-      "description": "시간 안에 안 끝난 생성·질문의 결과를 작업 번호로 받아 옵니다."
+      "description": "남은 결과(다른 엔진의 그림·답)를 도착하는 대로 이어 받습니다."
     },
     {
       "name": "ai_status",
@@ -152,8 +152,8 @@
     },
     "response_wait_sec": {
       "type": "number",
-      "title": "응답 기다리는 시간(초)",
-      "description": "생성·질문이 이 시간 안에 안 끝나면 작업 번호를 먼저 돌려주고, Claude가 get_job으로 받아 갑니다. Claude 쪽 대기 한도(약 140초)보다 짧게 두세요.",
+      "title": "결과를 기다리는 최대 시간(초)",
+      "description": "결과는 도착하는 대로 바로 돌려줍니다. 이 시간이 지나도 아무 결과가 없으면 진행 상황만 먼저 돌려주고 Claude가 이어서 받아 옵니다. Claude 쪽 대기 한도(약 140초)보다 짧게 두세요.",
       "default": 100,
       "min": 10,
       "max": 600,

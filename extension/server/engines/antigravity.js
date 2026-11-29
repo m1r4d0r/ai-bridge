@@ -7,21 +7,21 @@ import path from "node:path";
 import readline from "node:readline";
 import {
   DEFAULT_ACCOUNT,
+  acquireGemini,
   geminiAccounts,
-  geminiActivate,
   geminiFinishLogin,
   geminiPrepareLogin,
   geminiRestore,
-  geminiSync,
+  releaseGemini,
 } from "../accounts.js";
 import { config } from "../config.js";
 import { listImages } from "../images.js";
-import { enqueue } from "../queue.js";
+import { exclusive } from "../queue.js";
 import { addNotice, engineState } from "../state.js";
+import { ANSWER_ONLY_RULE, EngineError, classifyFailure, downloadWithHash, killTree, runProcess, runShort } from "./common.js";
 
 /** Antigravity는 추론 강도를 max까지 받는다. */
 const agyEffort = (effort) => (effort === "ultra" ? "max" : effort);
-import { ANSWER_ONLY_RULE, EngineError, classifyFailure, downloadWithHash, killTree, runProcess, runShort } from "./common.js";
 
 const DOWNLOAD_BASE = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app";
 const CREDENTIAL_TARGET = "gemini:antigravity";
@@ -48,18 +48,20 @@ async function hasCredential() {
   return r.text.toLowerCase().includes(CREDENTIAL_TARGET);
 }
 
-/** 설치 확인 후 account 계정을 들어가 있게 한다 (Gemini 대기열 안에서 불린다). */
-async function requireReady(account) {
+/**
+ * 설치를 확인하고 account 계정으로 fn(agy)을 실행한다.
+ * 같은 계정 작업은 동시에 돌고, 다른 계정이 필요하면 지금 계정 작업이 끝난 뒤 바꿔서 시작한다.
+ */
+async function withAccount(account, fn) {
   const agy = engine.find();
   if (!agy) throw new EngineError("not_installed", "Antigravity CLI가 없습니다. ai_setup (engine: gemini, action: install)로 설치할 수 있습니다.");
   if (loginInProgress) throw new EngineError("not_logged_in", "Gemini 브라우저 로그인을 기다리는 중입니다. 로그인을 마친 뒤 다시 요청하세요.");
-  await geminiActivate(account);
-  return agy;
-}
-
-/** 실행이 끝나면 Antigravity가 고친 로그인 값을 그 계정 보관본에 저장한다. */
-async function afterRun() {
-  await geminiSync().catch((err) => console.error("[ai-bridge] Gemini 로그인 보관 실패:", err.message));
+  await acquireGemini(account);
+  try {
+    return await fn(agy);
+  } finally {
+    releaseGemini();
+  }
 }
 
 function usageText(u) {
@@ -214,7 +216,7 @@ const engine = {
 
     let opened;
     const openedSignal = new Promise((resolve) => (opened = resolve));
-    const job = enqueue("gemini", async () => {
+    const job = exclusive("gemini", async () => {
       const previous = await geminiPrepareLogin();
       const acp = acpClient(agy.exe);
       const timeout = setTimeout(() => acp.close(), 10 * 60 * 1000);
@@ -243,7 +245,7 @@ const engine = {
         loginInProgress = null;
       }
     });
-    loginInProgress = job.result;
+    loginInProgress = job;
     const err = await openedSignal;
     if (err) throw new EngineError("engine_error", `Gemini 로그인을 시작하지 못했습니다: ${err.message}`);
     return `브라우저에 Google 로그인 탭을 열었습니다 (Gemini 계정 "${account}"). 원하는 Google 계정을 골라 로그인하면 자동으로 끝납니다 ("Sign-in received" 화면이 나오면 완료). 끝나면 ai_status로 확인하세요.`;
@@ -264,7 +266,7 @@ const engine = {
 
   /** 이미지 생성: 빈 작업 폴더에 참고 이미지를 복사해 두고, 결과를 그 폴더에 PNG로 저장하게 한다. */
   async generateImage({ prompt, references, workDir, model, effort, allowRedraw, timeoutMs, account = DEFAULT_ACCOUNT }) {
-    const agy = await requireReady(account);
+    return withAccount(account, async (agy) => {
     const refNames = references.map((src, i) => {
       const name = `ref${i + 1}${path.extname(src).toLowerCase()}`;
       fs.copyFileSync(src, path.join(workDir, name));
@@ -277,12 +279,7 @@ const engine = {
       (allowRedraw ? "" : " 생성 결과를 다시 검토하거나 고쳐 그리지 말 것.") +
       " 이미지 외의 파일은 만들지 말 것.]";
 
-    let data;
-    try {
-      data = await print(agy, { prompt: text, cwd: workDir, model, effort: agyEffort(effort), timeoutMs });
-    } finally {
-      await afterRun();
-    }
+    const data = await print(agy, { prompt: text, cwd: workDir, model, effort: agyEffort(effort), timeoutMs });
     const files = listImages(workDir).filter((f) => !refNames.includes(path.basename(f.path)));
     if (!files.length) {
       throw new EngineError("no_image", "Antigravity 실행은 끝났지만 생성된 이미지가 없습니다." + (data.response ? `\n응답:\n${data.response.trim()}` : ""));
@@ -295,16 +292,13 @@ const engine = {
       durationMs: Math.round((data.duration_seconds ?? 0) * 1000),
       enginePrompt: text,
     };
+    });
   },
 
   async ask({ question, workDir, model, effort, timeoutMs, account = DEFAULT_ACCOUNT }) {
-    const agy = await requireReady(account);
-    let data;
-    try {
-      data = await print(agy, { prompt: `${question}\n\n${ANSWER_ONLY_RULE}`, cwd: workDir, model, effort: agyEffort(effort), timeoutMs });
-    } finally {
-      await afterRun();
-    }
+    const data = await withAccount(account, (agy) =>
+      print(agy, { prompt: `${question}\n\n${ANSWER_ONLY_RULE}`, cwd: workDir, model, effort: agyEffort(effort), timeoutMs }),
+    );
     const answer = (data.response ?? "").trim();
     if (!answer) throw new EngineError("engine_error", "Antigravity가 답을 돌려주지 않았습니다.");
     return { answer, usageText: usageText(data.usage), durationMs: Math.round((data.duration_seconds ?? 0) * 1000) };

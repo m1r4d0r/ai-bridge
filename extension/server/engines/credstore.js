@@ -23,3 +23,15 @@ export const credExists = async (target) => (await run("exists", target)) === "y
 export const credCopy = (from, to) => run("copy", from, to);
 export const credDelete = async (target) => (await run("delete", target)) === "deleted";
 export const credList = async (prefix) => (await run("list", prefix)).split(/\r?\n/).filter(Boolean);
+
+/** main을 saveTo에 보관하고(있으면) loadFrom을 main에 넣는다 — PowerShell 한 번. */
+export const credSwap = (main, saveTo, loadFrom) => run("swap", main, saveTo, loadFrom);
+
+/** 영문 이름 항목이 있는지 빠르게 확인 (cmdkey, PowerShell 없이). 값은 읽지 않는다. */
+export function credExistsFast(asciiTarget) {
+  return new Promise((resolve) => {
+    execFile("cmdkey.exe", [`/list:${asciiTarget}`], { encoding: "utf8", windowsHide: true, timeout: 10000 }, (err, stdout) =>
+      resolve(!err && String(stdout).toLowerCase().includes(asciiTarget.toLowerCase())),
+    );
+  });
+}

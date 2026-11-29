@@ -1,20 +1,20 @@
-// 도구 generate_image: GPT(Codex) 또는 Gemini(Antigravity)로 이미지 생성.
-// 정해진 시간까지만 기다리고, 안 끝나면 작업 번호를 돌려준다 (get_job으로 받아 감).
+// 도구 generate_image: GPT(Codex)·Gemini(Antigravity)로 이미지 생성. 여러 엔진이면 동시에 시작하고 먼저 완성된 것부터 돌려준다.
 import { z } from "zod";
 import { config, EFFORT_LEVELS, ENGINE_IDS } from "../config.js";
 import { scheduleCliUpdates } from "../cli-updater.js";
+import { getEngine } from "../engines/index.js";
 import { generateImage } from "../jobs/image.js";
-import { startJob, waitFor } from "../jobs/registry.js";
-import { enqueue } from "../queue.js";
-import { imageResult, pendingResult } from "./results.js";
+import { startJob, waitForNews } from "../jobs/registry.js";
+import { track } from "../queue.js";
+import { WAIT_NOTE, newsResponse } from "./results.js";
 import { startHeartbeat } from "./respond.js";
 
 const DESCRIPTION = `이미지를 생성해 PC에 저장하고 대화용 미리보기를 돌려준다. 사용자의 구독 로그인을 쓰며 API 키는 쓰지 않는다.
-- engine: "gpt" = ChatGPT 유료 구독의 Codex(GPT 이미지), "gemini" = Google 계정의 Antigravity(Nano Banana 2, 무료 계정도 가능). 사용자가 "GPT로"/"제미나이로"라고 하면 그대로, 말이 없으면 생략(설정 기본값 ${config.defaultEngine}).
+- engine: "gpt" = ChatGPT 유료 구독의 Codex(GPT 이미지), "gemini" = Google 계정의 Antigravity(Nano Banana 2, 무료 계정도 가능).
+  사용자가 "GPT로"/"제미나이로"라고 하면 그 엔진, "둘 다로"라고 하면 engines: ["gpt","gemini"], 말이 없으면 생략(설정 기본값 ${config.defaultEngine}).
   지시를 정확히 따라야 하는 작업(색·개수·겹침 순서 지정)은 GPT가 더 잘 따른다. Gemini는 2~4배 느리다.
+- ${WAIT_NOTE}
 - prompt는 고치지 않고 그대로 엔진에 넘어간다. 장면·스타일·화면비(예: 16:9, 1:1, 세로 9:16)·글자 내용을 프롬프트 안에 모두 적을 것.
-- 응답 시간: 최대 wait_sec초(기본 ${config.responseWaitMs / 1000}초)까지 기다리고, 그때까지 안 끝나면 "진행 중"과 작업 번호를 돌려준다 → get_job으로 받아 간다.
-  두 엔진을 함께 쓸 때는 각각 따로 부르면 먼저 끝난 쪽 결과부터 받는다.
 - 기본은 한 번만 그리고 다시 고쳐 그리지 않는다. 사용자가 "마음에 들 때까지 다듬어 줘"처럼 원할 때만 allow_redraw: true.
 - 결과는 ${config.imagesDir}\\<GPT|Gemini> 폴더에 원본과 같은 이름의 .md 기록(프롬프트·시각·토큰)으로 남는다. 같은 이름이 있으면 _v02, _v03….
 - 아이콘·로고 작업이면 icon_sizes: [64, 32, 16]으로 작은 사본을 함께 저장·표시해 작은 크기에서 읽히는지 확인할 수 있다.
@@ -36,35 +36,43 @@ export function registerImageTools(server) {
       inputSchema: {
         prompt: z.string().min(1).describe("이미지 생성 프롬프트. 그대로 엔진에 전달된다."),
         engine: z.enum(ENGINE_IDS).optional().describe(`gpt 또는 gemini. 생략하면 ${config.defaultEngine}`),
+        engines: z.array(z.enum(ENGINE_IDS)).min(1).optional().describe('여러 엔진으로 동시에: ["gpt","gemini"]. 주면 engine 대신 쓴다'),
         filename: z.string().optional().describe("저장 파일 이름(확장자 없이). 생략하면 gpt_/gemini_YYYYMMDD_HHMMSS"),
         folder: z.string().optional().describe("저장 폴더 절대 경로. 생략하면 이미지\\<엔진>"),
         reference_paths: z.array(z.string()).max(config.maxReferences).optional().describe("참고 이미지: PC 절대 경로 또는 참고이미지 폴더 안의 파일 이름"),
-        model: z.string().optional().describe("엔진 모델 (생략하면 설정값 또는 계정 기본)"),
+        model: z.string().optional().describe("엔진 모델 (한 엔진일 때. 생략하면 설정값 또는 계정 기본)"),
         effort: z.enum(EFFORT_LEVELS).optional().describe("추론 강도 (생략하면 엔진별 설정값). 모델마다 받는 값이 다르다(ai_status). Gemini는 ultra를 max로 쓴다"),
         account: z.string().optional().describe("쓸 계정 이름 (ai_status의 계정 목록, 예: \"무료\"). 생략하면 그 엔진의 기본 계정"),
         allow_redraw: z.boolean().optional().describe("true면 엔진이 결과를 검토하고 다시 그릴 수 있다(시간·사용량 증가). 기본 false"),
         icon_sizes: z.array(z.number().int().min(8).max(512)).max(6).optional().describe("작은 사본 크기(px). 예: [64, 32, 16]"),
         timeout_sec: z.number().min(30).max(1800).optional().describe(`엔진 제한 시간(초). 생략하면 설정값 ${config.imageTimeoutMs / 1000}`),
-        wait_sec: z.number().min(0).max(600).optional().describe(`응답 전에 기다릴 최대 시간(초). 생략하면 ${config.responseWaitMs / 1000}. 0이면 바로 작업 번호만`),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },
     async (args, extra) => {
-      const engineId = args.engine ?? config.defaultEngine;
+      const ids = [...new Set(args.engines?.length ? args.engines : [args.engine ?? config.defaultEngine])];
+      const multi = ids.length > 1;
       const requestedAt = new Date();
-      const job = startJob("image", `${engineId === "gpt" ? "GPT" : "Gemini"} 이미지 · ${args.prompt.slice(0, 40)}`, async () => {
-        try {
-          return await enqueue(engineId, () => generateImage({ ...args, engine: engineId, requestedAt })).result;
-        } finally {
-          scheduleCliUpdates();
-        }
-      });
+      const job = startJob(
+        "image",
+        `이미지(${ids.join("·")}) · ${args.prompt.slice(0, 40)}`,
+        ids.map((id) => ({
+          key: id,
+          label: `${getEngine(id).folder} 그림`,
+          run: async () => {
+            try {
+              // 여러 엔진이면 모델 이름은 엔진마다 달라서 넘기지 않는다 (엔진별 설정값을 씀)
+              return await track(id, () => generateImage({ ...args, model: multi ? undefined : args.model, engine: id, requestedAt }));
+            } finally {
+              scheduleCliUpdates();
+            }
+          },
+        })),
+      );
       const stop = startHeartbeat(extra, "생성 중");
       try {
-        const done = await waitFor(job, (args.wait_sec ?? config.responseWaitMs / 1000) * 1000);
-        if (!done) return pendingResult(job);
-        if (job.status === "failed") console.error("[ai-bridge] 생성 실패:", job.error);
-        return await imageResult(job);
+        await waitForNews(job, config.responseWaitMs);
+        return await newsResponse(job);
       } finally {
         stop();
       }

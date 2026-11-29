@@ -1,12 +1,12 @@
 // 엔진별 계정(로그인) 관리.
 // GPT(Codex): 계정마다 로그인 폴더(CODEX_HOME). "기본"은 ~/.codex(또는 CODEX_HOME 환경 변수), 나머지는 ~/.ai-bridge/profiles/gpt/<이름>.
 // Gemini(Antigravity): 로그인은 자격 증명 관리자의 gemini:antigravity 하나뿐이라, 계정마다 ai-bridge:antigravity:<이름>에 보관해 두고
-//   쓸 때 바꿔 넣는다. 실행 뒤에는 새로 고쳐진 로그인 값을 보관본에 다시 저장한다. 값은 자격 증명 관리자 밖으로 나오지 않는다.
+//   다른 계정이 필요할 때 지금 값을 보관하고 그 계정 값을 바꿔 넣는다. 값은 자격 증명 관리자 밖으로 나오지 않는다.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { config } from "./config.js";
-import { credCopy, credDelete, credExists, credList } from "./engines/credstore.js";
+import { credCopy, credDelete, credExists, credExistsFast, credList, credSwap } from "./engines/credstore.js";
 import { EngineError } from "./engines/common.js";
 import { engineState, writeEngineState } from "./state.js";
 
@@ -67,40 +67,81 @@ export function requireGptAccount(name) {
 // ── Gemini (Antigravity) ──────────────────────────────────────
 
 const geminiCurrent = () => engineState("gemini").current ?? DEFAULT_ACCOUNT;
+const mainExists = () => credExistsFast(GEMINI_MAIN);
 
 /** 보관된 Gemini 계정들과 지금 들어가 있는 계정. */
 export async function geminiAccounts() {
   const saved = (await credList(GEMINI_PREFIX)).map((t) => t.slice(GEMINI_PREFIX.length));
   const current = geminiCurrent();
-  const active = await credExists(GEMINI_MAIN);
+  const active = await mainExists();
   const names = [...new Set([...(active ? [current] : []), ...saved])];
   return { names, current: active ? current : null, plans: engineState("gemini").plans ?? {} };
 }
 
-/** 지금 들어가 있는 로그인을 그 계정의 보관본에 저장 (Antigravity가 고친 값을 잃지 않게). */
-export async function geminiSync() {
-  if (await credExists(GEMINI_MAIN)) await credCopy(GEMINI_MAIN, GEMINI_PREFIX + geminiCurrent());
+/**
+ * name 계정을 들어가 있게 한다.
+ * 이미 그 계정이면 빠른 확인 한 번(cmdkey)으로 끝. 바꿔야 하면 지금 로그인을 그 계정 보관본에 저장하고
+ * name의 보관본을 넣는 일을 PowerShell 한 번에 한다. (보관은 바꿀 때만 하면 충분하다.)
+ */
+async function geminiActivate(name) {
+  const current = geminiCurrent();
+  const active = await mainExists();
+  if (active && current === name) return;
+  if (!active && name === DEFAULT_ACCOUNT && !(await credExists(GEMINI_PREFIX + name))) {
+    throw new EngineError("not_logged_in", "Antigravity에 로그인되어 있지 않습니다. ai_setup (engine: gemini, action: login)으로 로그인하세요.");
+  }
+  try {
+    await credSwap(GEMINI_MAIN, GEMINI_PREFIX + current, GEMINI_PREFIX + name);
+  } catch (err) {
+    if (/missing/.test(err.message)) {
+      throw new EngineError("not_logged_in", `Gemini 계정 "${name}"이 없습니다. ai_setup (engine: gemini, action: login, account: "${name}")으로 추가하세요.`);
+    }
+    throw err;
+  }
+  writeEngineState("gemini", { current: name });
 }
 
-/** name 계정을 들어가 있게 한다. 반드시 Gemini 대기열 안에서 부른다. */
-export async function geminiActivate(name) {
-  const current = geminiCurrent();
-  const active = await credExists(GEMINI_MAIN);
-  if (active && current === name) return;
-  if (!(await credExists(GEMINI_PREFIX + name))) {
-    if (!active && name === DEFAULT_ACCOUNT) {
-      throw new EngineError("not_logged_in", "Antigravity에 로그인되어 있지 않습니다. ai_setup (engine: gemini, action: login)으로 로그인하세요.");
+// 계정 문지기: Gemini 로그인 자리는 하나라, 같은 계정 작업은 동시에 돌고
+// 다른 계정 작업은 지금 계정의 작업이 모두 끝난 뒤 계정을 바꿔서 시작한다.
+const gate = { account: null, users: 0, ready: null, waiters: [] };
+
+/** account 계정으로 Gemini를 쓸 차례를 받는다. 다 쓰면 반드시 releaseGemini(). */
+export async function acquireGemini(account) {
+  for (;;) {
+    if (gate.users === 0) {
+      gate.users = 1;
+      gate.account = account;
+      gate.ready = geminiActivate(account);
+      try {
+        await gate.ready;
+      } catch (err) {
+        releaseGemini();
+        throw err;
+      }
+      return;
     }
-    throw new EngineError("not_logged_in", `Gemini 계정 "${name}"이 없습니다. ai_setup (engine: gemini, action: login, account: "${name}")으로 추가하세요.`);
+    if (gate.account === account) {
+      gate.users += 1;
+      try {
+        await gate.ready;
+      } catch (err) {
+        releaseGemini();
+        throw err;
+      }
+      return;
+    }
+    await new Promise((resolve) => gate.waiters.push(resolve));
   }
-  if (active) await credCopy(GEMINI_MAIN, GEMINI_PREFIX + current);
-  await credCopy(GEMINI_PREFIX + name, GEMINI_MAIN);
-  writeEngineState("gemini", { current: name });
+}
+
+export function releaseGemini() {
+  gate.users -= 1;
+  if (gate.users === 0) gate.waiters.splice(0).forEach((resolve) => resolve());
 }
 
 /** 새 계정 로그인을 위해 지금 로그인을 보관하고 비운다. 반환: 되돌릴 때 쓸 이전 계정 이름(없으면 null). */
 export async function geminiPrepareLogin() {
-  if (!(await credExists(GEMINI_MAIN))) return null;
+  if (!(await mainExists())) return null;
   const current = geminiCurrent();
   await credCopy(GEMINI_MAIN, GEMINI_PREFIX + current);
   await credDelete(GEMINI_MAIN);
@@ -132,7 +173,7 @@ export async function removeAccount(engineId, name) {
     fs.rmSync(gptHome(name), { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
     return;
   }
-  if (geminiCurrent() === name && (await credExists(GEMINI_MAIN))) {
+  if (geminiCurrent() === name && (await mainExists())) {
     // 들어가 있는 계정을 지우면 기본 계정으로 돌려놓는다
     await geminiActivate(defaultAccount("gemini"));
   }

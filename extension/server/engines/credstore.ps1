@@ -5,8 +5,9 @@
 #   credstore.ps1 copy <from> <to>         -> copies user name, secret and persistence
 #   credstore.ps1 delete <target>          -> prints "deleted" or "missing"
 #   credstore.ps1 list <prefix>            -> prints one target name per line (generic entries starting with prefix)
+#   credstore.ps1 swap <main> <saveTo> <loadFrom> -> saves main into saveTo (if main exists), then loads loadFrom into main
 # Output is UTF-8. Keep this file ASCII-only (Windows PowerShell 5.1 reads BOM-less files as ANSI).
-param([string]$Action, [string]$A, [string]$B)
+param([string]$Action, [string]$A, [string]$B, [string]$C)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 
@@ -72,5 +73,6 @@ switch ($Action) {
   'copy'   { [AiBridgeCred]::Copy($A, $B); 'copied' }
   'delete' { if ([AiBridgeCred]::CredDelete($A, 1, 0)) { 'deleted' } else { 'missing' } }
   'list'   { [AiBridgeCred]::List($A) | ForEach-Object { $_ } }
-  default  { throw 'usage: exists|copy|delete|list' }
+  'swap'   { if ([AiBridgeCred]::Exists($A)) { [AiBridgeCred]::Copy($A, $B) }; [AiBridgeCred]::Copy($C, $A); 'swapped' }
+  default  { throw 'usage: exists|copy|delete|list|swap' }
 }

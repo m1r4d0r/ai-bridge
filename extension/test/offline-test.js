@@ -33,7 +33,7 @@ const { ENGINES, getEngine } = await import("../server/engines/index.js");
 const { resolveReferences, listReferenceImages } = await import("../server/images.js");
 const { makePreview } = await import("../server/preview.js");
 const { writeImageRecord, writeAnswerRecord, appendReport } = await import("../server/record.js");
-const { enqueue, isIdle } = await import("../server/queue.js");
+const { track, exclusive, isIdle } = await import("../server/queue.js");
 const { addNotice, takeNotices } = await import("../server/state.js");
 
 let passed = 0;
@@ -210,23 +210,40 @@ assert.ok(
 assert.ok(timed.includes("작은 사본: timed_32px.png"));
 ok("기록 md: 시각 네 개(요청·엔진 시작·엔진 끝·결과 반환), 반환 시각은 한 번만");
 
-// 작업 번호: 기다리다 안 되면 진행 중, 나중에 결과
+// 도착하는 대로: 빠른 답 먼저, 느린 답은 get_job으로, 모두 오면 마지막 정리
 const reg = await import("../server/jobs/registry.js");
-let finish;
-const slow = reg.startJob("ask", "느린 작업", (job) => { job.partial = { engines: ["gpt", "gemini"], answers: { gpt: { engineLabel: "GPT", effort: "low", answer: "먼저 끝남", durationMs: 1000 } } }; return new Promise((r) => (finish = r)); });
-assert.equal(await reg.waitFor(slow, 50), false);
-assert.equal(reg.getJob(slow.id), slow);
-const { pendingResult } = await import("../server/tools/results.js");
-const pend = pendingResult(slow).content[0].text;
-assert.match(pend, new RegExp(`작업 번호: ${slow.id}`));
-assert.match(pend, /먼저 끝남[\s\S]*기다리는 엔진: gemini/);
-finish({ ok: 1 });
-assert.equal(await reg.waitFor(slow, 1000), true);
-assert.equal(slow.status, "done");
-const bad = reg.startJob("image", "실패 작업", async () => { throw new Error("boom"); });
-assert.equal(await reg.waitFor(bad, 1000), true);
-assert.equal(bad.status, "failed");
-ok("작업 번호: 시간 안에 안 끝나면 번호와 먼저 끝난 답, 나중에 결과·실패 받기");
+const { newsResponse } = await import("../server/tools/results.js");
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const answer = (id, name, text) => ({ engineId: id, engineName: name, engineLabel: name, effort: "low", answer: text, durationMs: 1000 });
+let releaseSlow;
+const two = reg.startJob(
+  "ask",
+  "두 엔진 질문",
+  [
+    { key: "gpt", label: "GPT 답", run: async () => { await sleep(20); return answer("gpt", "GPT", "빠른 답"); } },
+    { key: "gemini", label: "Gemini 답", run: () => new Promise((r) => (releaseSlow = () => r(answer("gemini", "Gemini", "느린 답")))) },
+  ],
+  async () => ({ mdPath: path.join(tmp, "없는기록.md") }),
+);
+assert.equal(await reg.waitForNews(two, 2000), true);
+let res = (await newsResponse(two)).content.map((c) => c.text).join("\n");
+assert.match(res, /GPT 답 도착[\s\S]*빠른 답/);
+assert.doesNotMatch(res, /느린 답/);
+assert.match(res, new RegExp(`아직 기다리는 중: Gemini 답[\\s\\S]*get_job \\(job_id: "${two.id}"\\)`));
+assert.equal(await reg.waitForNews(two, 50), false, "새 결과가 없으면 기다리다 시간만 지남");
+assert.match((await newsResponse(two)).content.map((c) => c.text).join("\n"), /아직 진행 중/);
+releaseSlow();
+assert.equal(await reg.waitForNews(two, 2000), true);
+res = (await newsResponse(two)).content.map((c) => c.text).join("\n");
+assert.match(res, /Gemini 답 도착[\s\S]*느린 답[\s\S]*모든 답 도착[\s\S]*save_ai_report/);
+assert.doesNotMatch(res, /빠른 답/, "이미 보여 준 답은 다시 안 나옴");
+assert.equal(reg.getJob(two.id), two);
+const bad = reg.startJob("image", "실패", [{ key: "gpt", label: "GPT 그림", run: async () => { throw Object.assign(new Error("boom"), { kind: "quota" }); } }]);
+await reg.waitForNews(bad, 2000);
+const badRes = await newsResponse(bad);
+assert.equal(badRes.isError, true);
+assert.match(badRes.content[0].text, /GPT 그림 실패[\s\S]*사용 한도 초과/);
+ok("도착하는 대로: 빠른 답 먼저·느린 답은 이어 받기·모두 오면 보고서 안내·실패 표시");
 
 // 작은 사본
 const { saveSmallCopies } = await import("../server/preview.js");
@@ -235,22 +252,24 @@ assert.deepEqual(smalls.map((s) => s.size), [64, 32, 16]);
 for (const s of smalls) assert.deepEqual([(await sharp(s.path).metadata()).width, path.basename(s.path)], [s.size, `big_${s.size}px.png`]);
 ok("작은 사본: 64·32·16px, 이상한 크기는 무시");
 
-// 대기열: 같은 엔진은 하나씩, 다른 엔진은 동시에
+// 실행: 같은 엔진도 기다리지 않고 동시에, 설치·업데이트(혼자 하는 일)만 끝나길 기다림
 const order = [];
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const job = (key, ms, name) =>
-  enqueue(key, async () => {
+  track(key, async () => {
     order.push(`${name}+`);
     await sleep(ms);
     order.push(`${name}-`);
   });
-const jobs = [job("gpt", 40, "g1"), job("gpt", 5, "g2"), job("gemini", 5, "m1")];
+const runs = [job("gpt", 40, "g1"), job("gpt", 5, "g2"), job("gemini", 5, "m1")];
 assert.equal(isIdle(), false);
-await Promise.all(jobs.map((j) => j.result));
+const upd = exclusive("gpt", async () => order.push("update"));
+const after = job("gpt", 1, "g3");
+await Promise.all([...runs, upd, after]);
 assert.equal(isIdle(), true);
-assert.ok(order.indexOf("g1-") < order.indexOf("g2+"), "같은 엔진은 차례로");
-assert.ok(order.indexOf("m1+") < order.indexOf("g1-"), "다른 엔진은 동시에");
-ok("대기열: 같은 엔진은 차례로, 다른 엔진은 동시에");
+assert.ok(order.indexOf("g2+") < order.indexOf("g1-"), "같은 엔진도 동시에");
+assert.ok(order.indexOf("update") > order.indexOf("g1-") && order.indexOf("update") > order.indexOf("g2-"), "업데이트는 돌던 작업이 끝난 뒤");
+assert.ok(order.indexOf("g3+") > order.indexOf("update"), "업데이트 중 들어온 작업은 그 뒤에");
+ok("실행: 같은 엔진도 동시에, 설치·업데이트만 혼자");
 
 // 알림
 addNotice("알림 1");
@@ -278,7 +297,7 @@ const gen = tools.find((t) => t.name === "generate_image");
 assert.deepEqual(gen.inputSchema.properties.engine.enum, ["gpt", "gemini"]);
 assert.deepEqual(gen.inputSchema.properties.effort.enum, ["low", "medium", "high", "xhigh", "max", "ultra"]);
 assert.equal(gen.inputSchema.properties.account.type, "string");
-assert.equal(gen.inputSchema.properties.wait_sec.type, "number");
+assert.deepEqual(gen.inputSchema.properties.engines.items.enum, ["gpt", "gemini"]);
 assert.equal(gen.inputSchema.properties.icon_sizes.type, "array");
 ok("서버 연결·도구 8개·엔진 선택·작업 번호 입력");
 
