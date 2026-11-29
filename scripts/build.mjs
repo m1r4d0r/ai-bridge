@@ -2,6 +2,7 @@
 //   dist/release-<버전>/ai-bridge-<버전>.mcpb          처음 설치용 (껍데기 + core + 패키지)
 //   dist/release-<버전>/ai-bridge-core-<버전>.zip      자동 업데이트용 core
 //   dist/release-<버전>/ai-bridge-core-<버전>.zip.sha256
+//   dist/release-<버전>/gpt-image-bridge-core-<버전>.zip(.sha256)  1.x 껍데기에 재설치를 안내하기 위한 같은 파일의 예전 이름
 // 실행: node scripts/build.mjs
 import { execFileSync, execSync } from "node:child_process";
 import crypto from "node:crypto";
@@ -32,6 +33,12 @@ const windowsTar = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32"
 execFileSync(windowsTar, ["-a", "-c", "-f", coreZip, "-C", src, "core.json", "server"], { stdio: "inherit" });
 const sha = crypto.createHash("sha256").update(fs.readFileSync(coreZip)).digest("hex");
 fs.writeFileSync(`${coreZip}.sha256`, `${sha}  ${path.basename(coreZip)}\n`, "utf8");
+
+// 1.x(gpt-image-bridge) 껍데기는 예전 이름으로 core를 찾는다. 같은 파일을 예전 이름으로도 두면
+// 1.x가 받아 약속 번호(runtime)가 다른 것을 보고 "새로 설치해야 합니다" 안내를 띄운다.
+const legacyZip = path.join(out, `gpt-image-bridge-core-${version}.zip`);
+fs.copyFileSync(coreZip, legacyZip);
+fs.writeFileSync(`${legacyZip}.sha256`, `${sha}  ${path.basename(legacyZip)}\n`, "utf8");
 
 // 2) mcpb: 필요한 파일만 복사 → 실행용 패키지 설치 → 검사 → 묶기
 fs.rmSync(stage, { recursive: true, force: true });
