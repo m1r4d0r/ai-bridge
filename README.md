@@ -19,7 +19,7 @@ API 키가 필요 없고, Node.js도 필요 없습니다.
   | macOS | Claude 데스크톱 앱 | ⚠️ **실기기에서 아직 시험하지 못했습니다** |
   | Linux | Claude Code (터미널판. Linux용 데스크톱 앱은 없음) | ⚠️ **실기기에서 아직 시험하지 못했습니다** |
 
-  macOS·Linux는 코드로 할 수 있는 부분까지만 맞춰 두었습니다. GitHub의 macOS·Linux 컴퓨터에서 자동 시험(엔진 설치·실행, 자동 업데이트, 로그인 보관함)은 통과하지만, 실제 로그인·이미지 생성·Claude 앱 설치는 아직 해 보지 않았습니다. 해 보시고 문제가 있으면 [Issues](https://github.com/m1r4d0r/ai-bridge/issues)에 알려 주세요.
+  macOS·Linux는 코드로 할 수 있는 부분까지만 맞춰 두었습니다. GitHub의 macOS·Linux 컴퓨터에서 자동 시험(엔진 설치·실행, 자동 업데이트, macOS 키체인 다루기)은 통과하지만 — Linux의 로그인 보관함(Secret Service)은 시험 환경에 없어 확인하지 못했고 — 실제 로그인·이미지 생성·Claude 앱 설치는 아직 해 보지 않았습니다. 해 보시고 문제가 있으면 [Issues](https://github.com/m1r4d0r/ai-bridge/issues)에 알려 주세요.
 - GPT로 그리려면: **ChatGPT 유료 구독**(Plus 이상). 무료 계정은 Codex 이미지 생성이 막혀 있습니다.
 - Gemini로 그리려면: **Google 계정** (무료도 가능, 주간 한도 있음. Google AI Pro/Ultra는 한도가 큼)
 - 둘 중 하나만 있어도 됩니다.
