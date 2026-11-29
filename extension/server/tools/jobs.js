@@ -11,7 +11,7 @@ export function registerJobTools(server) {
     {
       title: "다음 결과 받기",
       description: `generate_image·ask_ai 응답에 "아직 기다리는 중"과 작업 번호가 있을 때, 다음 결과가 도착하는 대로 받아 온다 (최대 ${config.responseWaitMs / 1000}초 기다림).
-받은 결과는 사용자에게 바로 보여 주고, 아직 남았으면 다시 부른다.`,
+받은 결과는 사용자에게 바로 보여 주고(그림은 파일 첨부 도구가 있으면 저장 파일을 첨부), 아직 남았으면 다시 부른다.`,
       inputSchema: { job_id: z.string().describe("작업 번호") },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },

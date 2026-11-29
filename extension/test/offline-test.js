@@ -243,6 +243,21 @@ await reg.waitForNews(bad, 2000);
 const badRes = await newsResponse(bad);
 assert.equal(badRes.isError, true);
 assert.match(badRes.content[0].text, /GPT 그림 실패[\s\S]*사용 한도 초과/);
+assert.doesNotMatch(badRes.content.map((c) => c.text ?? "").join("\n"), /첨부/, "그림이 없으면 첨부 안내도 없음");
+const { ATTACH_NOTE } = await import("../server/tools/results.js");
+const fakeImage = reg.startJob("image", "그림", [
+  {
+    key: "gpt",
+    label: "GPT 그림",
+    run: async () => ({
+      engine: { folder: "GPT", label: "Codex" }, account: "기본", effort: "low", durationMs: 1000,
+      timing: { engineStart: 0, engineEnd: 1000 }, mdPath: path.join(tmp, "없는그림.md"),
+      saved: [{ path: path.join(tmp, "big.png"), width: 10, height: 10, preview: { base64: "AA==" } }],
+    }),
+  },
+]);
+await reg.waitForNews(fakeImage, 2000);
+assert.ok((await newsResponse(fakeImage)).content.some((c) => c.text?.includes(ATTACH_NOTE)), "그림을 받으면 첨부해서 보여 주라는 안내");
 ok("도착하는 대로: 빠른 답 먼저·느린 답은 이어 받기·모두 오면 보고서 안내·실패 표시");
 
 // 작은 사본

@@ -70,6 +70,7 @@ export async function newsResponse(job) {
       "이제 Claude 자신의 답도 더해 공통점·차이·추천을 정리한 비교 보고서를 쓰고, save_ai_report로 이 기록 파일에 붙여 저장하세요.",
     );
   }
+  if (job.type === "image" && fresh.some((it) => it.status === "done")) footer.push(ATTACH_NOTE);
   if (allDone && job.type === "image" && job.items.length > 1) footer.push(`모든 그림 도착 (요청부터 ${secondsSince(job)}초).`);
   if (allDone && job.type === "image" && job.items.some((it) => it.status === "done")) footer.push(await versionLine());
   if (footer.length) content.push({ type: "text", text: footer.join("\n") });
@@ -78,4 +79,8 @@ export async function newsResponse(job) {
   return withNotices({ ...(onlyFailures && job.items.every((it) => it.status === "failed") ? { isError: true } : {}), content });
 }
 
-export const WAIT_NOTE = `결과는 도착하는 대로 돌려준다: 다음 결과가 올 때까지만 기다리고(최대 ${config.responseWaitMs / 1000}초), 남은 결과가 있으면 응답에 작업 번호가 있다 → 받은 것을 사용자에게 먼저 보여 주고 get_job으로 이어 받는다.`;
+/** 그림을 받은 응답마다 붙는 안내. 도구 결과 속 미리보기는 모바일 앱 등에서 보이지 않는다. */
+export const ATTACH_NOTE =
+  "사용자에게 보여 주기: 위 그림은 도구 결과 안에만 있어 모바일 앱 등에서는 보이지 않습니다. 파일을 대화에 첨부하는 도구(SendUserFile, present_files 등)가 있으면 위 '저장:' 파일(작은 사본이 있으면 그것도)을 답장에 첨부해 보여 주세요. 그런 도구가 없으면 저장 경로를 알려 주세요.";
+
+export const WAIT_NOTE =`결과는 도착하는 대로 돌려준다: 다음 결과가 올 때까지만 기다리고(최대 ${config.responseWaitMs / 1000}초), 남은 결과가 있으면 응답에 작업 번호가 있다 → 받은 것을 사용자에게 먼저 보여 주고 get_job으로 이어 받는다.`;
