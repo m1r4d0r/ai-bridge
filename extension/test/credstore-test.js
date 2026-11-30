@@ -43,10 +43,13 @@ function get(target) {
 // cmdkey 출력 읽기: 항목이 없어도 첫 줄에 이름이 나온다 (실제 Windows 출력 그대로)
 assert.equal(cred.cmdkeyHasTarget("\r\nCurrently stored credentials for gemini:antigravity:\r\n\r\n* NONE *\r\n", "gemini:antigravity"), false);
 assert.equal(
-  cred.cmdkeyHasTarget("\r\nCurrently stored credentials for gemini:antigravity:\r\n\r\n    Target: LegacyGeneric:target=gemini:antigravity\r\n    Type: Generic\r\n", "gemini:antigravity"),
+  cred.cmdkeyHasTarget("\r\nCurrently stored credentials for gemini:antigravity:\r\n\r\n    Target: gemini:antigravity\n    Type: Generic \r\n    User: antigravity\r\n    \r\n", "gemini:antigravity"),
   true,
 );
-assert.equal(cred.cmdkeyHasTarget("    Target: LegacyGeneric:target=gemini:antigravity2\r\n", "gemini:antigravity"), false);
+// 전체 목록 꼴("LegacyGeneric:target=이름")과 다른 언어의 글자, 이름이 더 긴 다른 항목
+assert.equal(cred.cmdkeyHasTarget("제목\r\n\r\n    대상: LegacyGeneric:target=gemini:antigravity\r\n    종류: 일반\r\n", "gemini:antigravity"), true);
+assert.equal(cred.cmdkeyHasTarget("제목\r\n\r\n    Target: gemini:antigravity2\r\n", "gemini:antigravity"), false);
+assert.equal(cred.cmdkeyHasTarget("제목\r\n\r\n    Target: xgemini:antigravity\r\n", "gemini:antigravity"), false);
 
 try {
   assert.equal(await cred.credExists(MAIN), false);

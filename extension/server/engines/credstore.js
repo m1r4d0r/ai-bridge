@@ -144,14 +144,19 @@ export async function credSwap(main, saveTo, loadFrom) {
 
 /**
  * cmdkey /list:<이름> 출력에 그 항목이 실제로 들어 있는지.
- * 항목이 없어도 첫 줄("Currently stored credentials for <이름>:")에 이름이 나오므로 이름만 찾으면 안 된다.
- * 있는 항목은 "Target: LegacyGeneric:target=<이름>" 줄로 나온다 (앞의 "Target:"은 언어마다 다르고 target= 뒤는 같다).
+ * 항목이 없어도 첫 줄에 이름이 나오므로 이름만 찾으면 안 된다. 실제 출력(영문 Windows):
+ *   없을 때: "Currently stored credentials for <이름>:" / "* NONE *"
+ *   있을 때: "Currently stored credentials for <이름>:" / "    Target: <이름>" / "    Type: Generic" / "    User: …"
+ * "Target:" 같은 글자는 Windows 언어마다 다르므로, 첫 줄(제목)을 뺀 나머지에서 이름으로 끝나는 줄을 찾는다.
  */
 export function cmdkeyHasTarget(stdout, target) {
-  const want = `target=${target}`.toLowerCase();
+  const want = target.toLowerCase();
   return String(stdout)
     .split(/\r?\n/)
-    .some((line) => line.trim().toLowerCase().endsWith(want));
+    .map((line) => line.trim().toLowerCase())
+    .filter(Boolean)
+    .slice(1)
+    .some((line) => line.endsWith(want) && /[\s:=]$/.test(line.slice(0, -want.length)));
 }
 
 /** 항목이 있는지 빠르게 확인한다. 값은 쓰지 않는다. (Windows는 PowerShell 없이 cmdkey로) */
