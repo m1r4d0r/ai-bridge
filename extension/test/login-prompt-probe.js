@@ -7,14 +7,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 
 const waitSec = Math.max(10, Number(process.argv[2]) || 40);
 const outFile = path.resolve(process.argv[3] ?? "login-prompt-probe.txt");
 
 const { SPAWN_GROUP, killTree } = await import("../server/platform.js");
 const { classifyFailure } = await import("../server/engines/common.js");
-const { credExistsFast } = await import("../server/engines/credstore.js");
+const { credExists, credExistsFast } = await import("../server/engines/credstore.js");
 const { GEMINI_MAIN } = await import("../server/accounts.js");
 const { engineState } = await import("../server/state.js");
 const { default: gemini, LOGIN_PROMPT } = await import("../server/engines/antigravity.js");
@@ -74,21 +74,38 @@ function report(title, r) {
 
 say(`로그인 화면 탐침 — ${process.platform} ${process.arch}, Node ${process.version}`);
 
-const agy = await gemini.findWithVersion();
-if (!agy) {
+/** 로그인 항목이 있는지 두 방법으로 본다: 브리지가 평소 쓰는 빠른 확인과, 보관함을 직접 읽는 확인. */
+async function credReport(when) {
+  const ask = async (fn) => {
+    try {
+      return (await fn(GEMINI_MAIN)) ? "있음" : "없음";
+    } catch (err) {
+      return `확인 실패 (${err.message})`;
+    }
+  };
+  say(`로그인 항목(${GEMINI_MAIN}) ${when}: 빠른 확인 ${await ask(credExistsFast)}, 직접 확인 ${await ask(credExists)}`);
+}
+/** Windows의 빠른 확인이 읽는 cmdkey 출력 그대로 (항목 이름만 나오고 값은 나오지 않는다). */
+const cmdkey = (target) =>
+  new Promise((resolve) =>
+    execFile("cmdkey.exe", [`/list:${target}`], { encoding: "utf8", windowsHide: true, timeout: 10000 }, (err, stdout) =>
+      resolve(`  cmdkey /list:${target} → ${err ? `오류 ${err.message}` : show(String(stdout))}`),
+    ),
+  );
+
+if (!gemini.find()) {
   say("Antigravity CLI(agy)를 찾지 못했습니다. AI 브리지로 엔진을 설치한 PC에서 돌려 주세요.");
   process.exit(1);
 }
-say(`agy: ${agy.version} (${gemini.sourceLabel(agy.source)})`);
-
-let present = "확인 실패";
-try {
-  present = (await credExistsFast(GEMINI_MAIN)) ? "있음" : "없음";
-} catch (err) {
-  present = `확인 실패 (${err.message})`;
+await credReport("agy를 한 번도 돌리기 전");
+if (process.platform === "win32") {
+  say(await cmdkey(GEMINI_MAIN));
+  say(await cmdkey("ai-bridge-probe:no-such-item"));
 }
+const agy = await gemini.findWithVersion();
+say(`agy: ${agy.version} (${gemini.sourceLabel(agy.source)})`);
+await credReport("agy --version 뒤");
 const st = engineState("gemini");
-say(`로그인 항목(${GEMINI_MAIN}): ${present}`);
 say(`브리지 기록: 지금 계정 ${st.current ?? "기본"}, 로그인시킨 계정 [${Object.keys(st.plans ?? {}).join(", ")}], 다시 로그인 필요 [${(st.needsLogin ?? []).join(", ")}]`);
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), "ab-probe-"));
@@ -101,6 +118,7 @@ const all = report("agy -p (stdin 닫음, 파이프로 받음)", p);
 const hit = all.split(/\r?\n/).find((l) => !l.trim().startsWith("{") && LOGIN_PROMPT.test(l));
 say(`  지금 감시 문구(LOGIN_PROMPT)에 걸리는 줄: ${hit ? show(hit.slice(0, 300)) : "없음"}`);
 say(`  실패 분류(classifyFailure): ${classifyFailure(all)}`);
+await credReport("agy -p 뒤");
 
 // 2. 모델 목록: 로그인이 없을 때 어떻게 끝나는지 (빠른 사전 확인으로 쓸 수 있는지 보려고)
 report("agy models", await capture(agy.exe, ["models"], { limitMs: 30000, cwd: work }));
@@ -143,7 +161,9 @@ await new Promise((resolve) => {
   send(1, "initialize", { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } });
 });
 
-fs.rmSync(work, { recursive: true, force: true });
 fs.writeFileSync(outFile, `${lines.join("\n")}\n`, "utf8");
+try {
+  fs.rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+} catch {} // 방금 끈 agy가 폴더를 아직 잡고 있을 수 있다 (임시 폴더라 남아도 된다)
 console.log(`\n결과를 ${outFile}에 저장했습니다. 이 파일 내용을 그대로 보내 주세요.`);
 process.exit(0);
