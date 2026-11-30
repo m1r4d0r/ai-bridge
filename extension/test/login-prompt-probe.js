@@ -14,7 +14,7 @@ const outFile = path.resolve(process.argv[3] ?? "login-prompt-probe.txt");
 
 const { SPAWN_GROUP, killTree } = await import("../server/platform.js");
 const { classifyFailure } = await import("../server/engines/common.js");
-const { credExists, credExistsFast } = await import("../server/engines/credstore.js");
+const { cmdkeyHasTarget, credExists, credExistsFast } = await import("../server/engines/credstore.js");
 const { GEMINI_MAIN } = await import("../server/accounts.js");
 const { engineState } = await import("../server/state.js");
 const { default: gemini, LOGIN_PROMPT } = await import("../server/engines/antigravity.js");
@@ -85,22 +85,36 @@ async function credReport(when) {
   };
   say(`로그인 항목(${GEMINI_MAIN}) ${when}: 빠른 확인 ${await ask(credExistsFast)}, 직접 확인 ${await ask(credExists)}`);
 }
-/** Windows의 빠른 확인이 읽는 cmdkey 출력 그대로 (항목 이름만 나오고 값은 나오지 않는다). */
+/**
+ * Windows의 빠른 확인이 읽는 cmdkey 출력 그대로 (항목 이름·종류·사용자 이름만 나오고 값은 나오지 않는다).
+ * 브리지가 읽는 방식(utf8)과 한글 Windows의 글자표(cp949)로 읽은 것을 함께 적는다.
+ */
 const cmdkey = (target) =>
   new Promise((resolve) =>
-    execFile("cmdkey.exe", [`/list:${target}`], { encoding: "utf8", windowsHide: true, timeout: 10000 }, (err, stdout) =>
-      resolve(`  cmdkey /list:${target} → ${err ? `오류 ${err.message}` : show(String(stdout))}`),
-    ),
+    execFile("cmdkey.exe", [`/list:${target}`], { encoding: "buffer", windowsHide: true, timeout: 10000 }, (err, stdout) => {
+      if (err) return resolve(`  cmdkey /list:${target} → 오류 ${err.message}`);
+      const utf8 = stdout.toString("utf8");
+      const read = { true: "있음", false: "없음", null: "알 수 없음 → 직접 확인으로 넘김" }[String(cmdkeyHasTarget(utf8, target))];
+      let korean = "";
+      try {
+        const text = new TextDecoder("euc-kr").decode(stdout);
+        if (text !== utf8) korean = `\n    cp949로 읽으면: ${show(text)}`;
+      } catch {}
+      resolve(`  cmdkey /list:${target} → 빠른 확인이 읽은 결과: ${read}\n    utf8로 읽으면: ${show(utf8)}${korean}`);
+    }),
   );
+const save = () => fs.writeFileSync(outFile, `${lines.join("\n")}\n`, "utf8");
 
-if (!gemini.find()) {
-  say("Antigravity CLI(agy)를 찾지 못했습니다. AI 브리지로 엔진을 설치한 PC에서 돌려 주세요.");
-  process.exit(1);
-}
 await credReport("agy를 한 번도 돌리기 전");
 if (process.platform === "win32") {
   say(await cmdkey(GEMINI_MAIN));
   say(await cmdkey("ai-bridge-probe:no-such-item"));
+}
+if (!gemini.find()) {
+  say("\nAntigravity CLI(agy)를 찾지 못해 agy 실행 부분은 건너뜁니다. 위 로그인 항목 확인까지만 적었습니다.");
+  save();
+  console.log(`\n결과를 ${outFile}에 저장했습니다. 이 파일 내용을 그대로 보내 주세요.`);
+  process.exit(0);
 }
 const agy = await gemini.findWithVersion();
 say(`agy: ${agy.version} (${gemini.sourceLabel(agy.source)})`);
@@ -161,7 +175,7 @@ await new Promise((resolve) => {
   send(1, "initialize", { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } });
 });
 
-fs.writeFileSync(outFile, `${lines.join("\n")}\n`, "utf8");
+save();
 try {
   fs.rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 } catch {} // 방금 끈 agy가 폴더를 아직 잡고 있을 수 있다 (임시 폴더라 남아도 된다)

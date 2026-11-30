@@ -143,28 +143,35 @@ export async function credSwap(main, saveTo, loadFrom) {
 }
 
 /**
- * cmdkey /list:<이름> 출력에 그 항목이 실제로 들어 있는지.
- * 항목이 없어도 첫 줄에 이름이 나오므로 이름만 찾으면 안 된다. 실제 출력(영문 Windows):
- *   없을 때: "Currently stored credentials for <이름>:" / "* NONE *"
- *   있을 때: "Currently stored credentials for <이름>:" / "    Target: <이름>" / "    Type: Generic" / "    User: …"
- * "Target:" 같은 글자는 Windows 언어마다 다르므로, 첫 줄(제목)을 뺀 나머지에서 이름으로 끝나는 줄을 찾는다.
+ * cmdkey /list:<이름> 출력에 그 항목이 실제로 들어 있는지. 반환: true(있음) | false(없음) | null(이 출력으로는 알 수 없음).
+ * 항목이 없어도 제목 줄에 이름이 나오므로 이름만 찾으면 안 된다. 실제로 받아 적은 출력:
+ *   영문, 없을 때: "Currently stored credentials for <이름>:" / "* NONE *"
+ *   영문, 있을 때: "Currently stored credentials for <이름>:" / "    Target: <이름>" / "    Type: Generic" / "    User: …"
+ *   한글, 없을 때: "<이름>에 대해 현재 저장된 자격 증명:" / "* 없음 *"
+ * 글자는 Windows 언어마다 다르고, 한글은 utf8로 읽으면 깨져서 온다(ASCII인 이름과 기호만 남음). 그래서 글자가 아니라 모양으로 본다:
+ *   제목 줄을 뺀 나머지에 이름으로 끝나는 줄이 있으면 있음, 제목 줄과 한 줄뿐이면 없음, 그 밖의 모양이면 알 수 없음.
  */
 export function cmdkeyHasTarget(stdout, target) {
   const want = target.toLowerCase();
-  return String(stdout)
+  const rest = String(stdout)
     .split(/\r?\n/)
     .map((line) => line.trim().toLowerCase())
     .filter(Boolean)
-    .slice(1)
-    .some((line) => line.endsWith(want) && /[\s:=]$/.test(line.slice(0, -want.length)));
+    .slice(1);
+  if (rest.some((line) => line.endsWith(want) && /[\s:=]$/.test(line.slice(0, -want.length)))) return true;
+  return rest.length === 1 ? false : null;
 }
 
-/** 항목이 있는지 빠르게 확인한다. 값은 쓰지 않는다. (Windows는 PowerShell 없이 cmdkey로) */
-export function credExistsFast(asciiTarget) {
-  if (!IS_WIN) return credExists(asciiTarget);
+/**
+ * 항목이 있는지 빠르게 확인한다. 값은 쓰지 않는다. (Windows는 PowerShell 없이 cmdkey로)
+ * cmdkey 출력으로 알 수 없거나 이름에 ASCII가 아닌 글자가 있으면 보관함을 직접 읽는 확인(credExists)으로 넘긴다.
+ */
+export function credExistsFast(target) {
+  if (!IS_WIN || /[^\x21-\x7e]/.test(target)) return credExists(target);
   return new Promise((resolve) => {
-    execFile("cmdkey.exe", [`/list:${asciiTarget}`], { encoding: "utf8", windowsHide: true, timeout: 10000 }, (err, stdout) =>
-      resolve(!err && cmdkeyHasTarget(stdout, asciiTarget)),
-    );
+    execFile("cmdkey.exe", [`/list:${target}`], { encoding: "utf8", windowsHide: true, timeout: 10000 }, (err, stdout) => {
+      const known = err ? null : cmdkeyHasTarget(stdout, target);
+      resolve(known ?? credExists(target));
+    });
   });
 }

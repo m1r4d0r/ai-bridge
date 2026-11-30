@@ -11,6 +11,29 @@ import path from "node:path";
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ab-cred-"));
 process.env.AI_BRIDGE_DATA_DIR = path.join(tmp, "data");
 
+const cred = await import("../server/engines/credstore.js");
+
+// ── cmdkey 출력 읽기 (어느 OS에서나 돈다) ──
+// 항목이 없어도 제목 줄에 이름이 나온다. 아래 "실물"은 실제 Windows에서 받아 적은 출력 그대로다.
+const G = "gemini:antigravity";
+// 영문 Windows 실물
+assert.equal(cred.cmdkeyHasTarget(`\r\nCurrently stored credentials for ${G}:\r\n\r\n* NONE *\r\n`, G), false);
+assert.equal(cred.cmdkeyHasTarget(`\r\nCurrently stored credentials for ${G}:\r\n\r\n    Target: ${G}\n    Type: Generic \r\n    User: antigravity\r\n    \r\n`, G), true);
+// 한글 Windows 실물, 없을 때: 브리지가 읽는 그대로(utf8로 읽어 한글이 깨짐)와 cp949로 바르게 읽은 것
+assert.equal(cred.cmdkeyHasTarget(`\r\n${G}\uFFFD\uFFFD \uFFFD\uFFFD\uFFFD\uFFFD \uFFFD\uFFFD\uFFFD\uFFFD \uFFFD\uFFFD\uFFFD\uFFFD\uFFFD \uFFFD\u06B0\uFFFD \uFFFD\uFFFD\uFFFD\uFFFD:\r\n\r\n* \uFFFD\uFFFD\uFFFD\uFFFD *\r\n`, G), false);
+assert.equal(cred.cmdkeyHasTarget(`\r\n${G}에 대해 현재 저장된 자격 증명:\r\n\r\n* 없음 *\r\n`, G), false);
+// 한글 Windows, 있을 때: 실물이 아직 없다. 영문 출력의 줄 모양에 한글 글자를 넣은 가정 자료다 (실물을 받으면 바꾼다).
+assert.equal(cred.cmdkeyHasTarget(`\r\n${G}에 대해 현재 저장된 자격 증명:\r\n\r\n    대상: ${G}\r\n    종류: 일반 \r\n    사용자: antigravity\r\n    \r\n`, G), true);
+assert.equal(cred.cmdkeyHasTarget(`\r\n${G}\uFFFD\uFFFD:\r\n\r\n    \uFFFD\uFFFD\uFFFD: ${G}\r\n    \uFFFD\uFFFD\uFFFD\uFFFD: \uFFFD\u03F9\uFFFD \r\n    \uFFFD\uFFFD\uFFFD\uFFFD\uFFFD: antigravity\r\n`, G), true);
+// 전체 목록 꼴("LegacyGeneric:target=이름")
+assert.equal(cred.cmdkeyHasTarget(`제목\r\n\r\n    Target: LegacyGeneric:target=${G}\r\n    Type: Generic\r\n`, G), true);
+// 처음 보는 모양(이름이 더 긴 다른 항목, 빈 출력, 제목뿐)은 "알 수 없음" → 보관함을 직접 읽어 확인하게 된다
+assert.equal(cred.cmdkeyHasTarget(`제목\r\n\r\n    Target: ${G}2\r\n    Type: Generic\r\n`, G), null);
+assert.equal(cred.cmdkeyHasTarget(`제목\r\n\r\n    Target: x${G}\r\n    Type: Generic\r\n`, G), null);
+assert.equal(cred.cmdkeyHasTarget("", G), null);
+assert.equal(cred.cmdkeyHasTarget(`Currently stored credentials for ${G}:\r\n`, G), null);
+console.log("cmdkey 출력 읽기 시험 통과");
+
 if (process.platform === "linux") {
   try {
     execFileSync("secret-tool", ["--version"], { stdio: "ignore" });
@@ -20,7 +43,6 @@ if (process.platform === "linux") {
   }
 }
 
-const cred = await import("../server/engines/credstore.js");
 const MAIN = "ai-bridge-test:main";
 const PREFIX = "ai-bridge-test:slot:";
 
@@ -40,17 +62,6 @@ function get(target) {
   return null; // Windows는 값을 꺼내 보지 않고 있는지만 본다
 }
 
-// cmdkey 출력 읽기: 항목이 없어도 첫 줄에 이름이 나온다 (실제 Windows 출력 그대로)
-assert.equal(cred.cmdkeyHasTarget("\r\nCurrently stored credentials for gemini:antigravity:\r\n\r\n* NONE *\r\n", "gemini:antigravity"), false);
-assert.equal(
-  cred.cmdkeyHasTarget("\r\nCurrently stored credentials for gemini:antigravity:\r\n\r\n    Target: gemini:antigravity\n    Type: Generic \r\n    User: antigravity\r\n    \r\n", "gemini:antigravity"),
-  true,
-);
-// 전체 목록 꼴("LegacyGeneric:target=이름")과 다른 언어의 글자, 이름이 더 긴 다른 항목
-assert.equal(cred.cmdkeyHasTarget("제목\r\n\r\n    대상: LegacyGeneric:target=gemini:antigravity\r\n    종류: 일반\r\n", "gemini:antigravity"), true);
-assert.equal(cred.cmdkeyHasTarget("제목\r\n\r\n    Target: gemini:antigravity2\r\n", "gemini:antigravity"), false);
-assert.equal(cred.cmdkeyHasTarget("제목\r\n\r\n    Target: xgemini:antigravity\r\n", "gemini:antigravity"), false);
-
 try {
   assert.equal(await cred.credExists(MAIN), false);
   assert.equal(await cred.credExistsFast(MAIN), false, "없는 항목을 있다고 하면 안 됨");
@@ -61,6 +72,8 @@ try {
   assert.equal(await cred.credExistsFast(MAIN), true, `있는 항목을 없다고 함 ${listing}`);
   await cred.credCopy(MAIN, `${PREFIX}가`);
   assert.equal(await cred.credExists(`${PREFIX}가`), true);
+  assert.equal(await cred.credExistsFast(`${PREFIX}가`), true, "ASCII가 아닌 이름은 직접 확인으로 넘어가야 함");
+  assert.equal(await cred.credExistsFast(`${PREFIX}없음`), false);
   if (get(MAIN) !== null) assert.equal(get(`${PREFIX}가`), get(MAIN));
 
   put(MAIN, "go-keyring-base64:Qg==");
