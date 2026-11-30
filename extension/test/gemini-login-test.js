@@ -44,7 +44,7 @@ Object.assign(process.env, {
   AI_BRIDGE_AUTO_UPDATE: "false",
 });
 
-// 가짜 agy: FAKE_AGY_MODE=login이면 코드 붙여 넣기 로그인을 띄운 채 기다리고, 아니면 결과 JSON을 낸다.
+// 가짜 agy: FAKE_AGY_MODE=login이면 코드 붙여 넣기 로그인을 띄운 채 기다리고, long이면 긴 결과 JSON을, 아니면 짧은 결과 JSON을 낸다.
 fs.mkdirSync(path.join(dataDir, "agy"), { recursive: true });
 fs.writeFileSync(
   path.join(dataDir, "agy", "agy"),
@@ -53,6 +53,11 @@ if [ "$FAKE_AGY_MODE" = "login" ]; then
   echo "Please visit https://accounts.google.com/o/oauth2/auth?client_id=x and paste the authorization code here:" >&2
   sleep 60
   exit 1
+fi
+if [ "$FAKE_AGY_MODE" = "long" ]; then
+  pad=$(head -c 6000 /dev/zero | tr '\\0' 'x')
+  echo '{"status":"SUCCESS","response":"'"$pad"' 아래 코드를 입력하세요","usage":{}}'
+  exit 0
 fi
 echo '{"status":"SUCCESS","response":"로그인은 accounts.google.com 에서 합니다","usage":{}}'
 `,
@@ -123,6 +128,14 @@ ok("로그인 성공: 기본 계정으로 보관, 맡겨 둔 항목은 지움");
 const answer = await gemini.ask({ question: "q", workDir: tmp, timeoutMs: 30000, account: "기본" });
 assert.match(answer.answer, /accounts\.google\.com/);
 ok("답에 로그인 주소가 있어도 멈추지 않음");
+
+// 4-1. 긴 결과 JSON 줄도 처음부터 한 줄로 본다 (중간에서 잘라 뒷부분만 보면 답 속의 "코드를 입력"에 걸린다)
+process.env.FAKE_AGY_MODE = "long";
+const long = await gemini.ask({ question: "q", workDir: tmp, timeoutMs: 30000, account: "기본" });
+assert.match(long.answer, /코드를 입력/);
+assert.ok(long.answer.length > 6000);
+assert.deepEqual(engineState("gemini").needsLogin ?? [], []);
+ok("긴 답에 '코드를 입력'이 있어도 멈추지 않음");
 
 // 5. 실행 중 로그인 화면으로 빠지면 바로 끄고, 다시 로그인할 때까지 그 계정을 쓰지 않음
 process.env.FAKE_AGY_MODE = "login";

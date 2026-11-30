@@ -43,7 +43,7 @@ export function compareVersions(a, b) {
 /**
  * 프로그램을 실행하고 끝날 때까지 기다린다.
  * onLine(stdout 한 줄)으로 이벤트를 넘기고, 제한 시간이 지나면 하위 프로세스까지 끈다.
- * stopWhen(최근 출력)이 참이면 그 자리에서 끈다 (로그인 화면처럼 기다려 봐야 끝나지 않는 상태).
+ * stopWhen(새로 나온 출력: 줄의 처음부터, 끝나지 않은 줄 포함)이 참이면 그 자리에서 끈다 (로그인 화면처럼 기다려 봐야 끝나지 않는 상태).
  * 반환: { code, stdout, stderr, timedOut, stopped, durationMs }
  */
 export function runProcess(exe, args, { cwd, env = process.env, input, timeoutMs = 0, onLine, stopWhen } = {}) {
@@ -55,11 +55,14 @@ export function runProcess(exe, args, { cwd, env = process.env, input, timeoutMs
     let buffered = "";
     let timedOut = false;
     let stopped = false;
-    let recent = "";
-    const watch = (d) => {
+    // 끝나지 않은 줄은 stdout·stderr 따로, 줄의 처음부터 들고 있는다.
+    // 중간에서 자르거나 두 출력을 섞으면 긴 결과 JSON 줄의 뒷부분이 새 줄처럼 보인다.
+    const unfinished = { stdout: "", stderr: "" };
+    const watch = (stream, d) => {
       if (!stopWhen || stopped) return;
-      recent = (recent + d).slice(-4000);
-      if (stopWhen(recent)) {
+      const text = unfinished[stream] + d;
+      unfinished[stream] = text.slice(text.lastIndexOf("\n") + 1);
+      if (stopWhen(text)) {
         stopped = true;
         killTree(child.pid);
       }
@@ -68,7 +71,7 @@ export function runProcess(exe, args, { cwd, env = process.env, input, timeoutMs
     child.stderr.setEncoding("utf8");
     child.stdout.on("data", (d) => {
       stdout += d;
-      watch(d);
+      watch("stdout", d);
       if (!onLine) return;
       buffered += d;
       const lines = buffered.split(/\r?\n/);
@@ -77,7 +80,7 @@ export function runProcess(exe, args, { cwd, env = process.env, input, timeoutMs
     });
     child.stderr.on("data", (d) => {
       stderr += d;
-      watch(d);
+      watch("stderr", d);
       if (stderr.length > 20000) stderr = stderr.slice(-20000);
     });
     child.stdin.on("error", () => {});
