@@ -43,9 +43,10 @@ export function compareVersions(a, b) {
 /**
  * 프로그램을 실행하고 끝날 때까지 기다린다.
  * onLine(stdout 한 줄)으로 이벤트를 넘기고, 제한 시간이 지나면 하위 프로세스까지 끈다.
- * 반환: { code, stdout, stderr, timedOut, durationMs }
+ * stopWhen(최근 출력)이 참이면 그 자리에서 끈다 (로그인 화면처럼 기다려 봐야 끝나지 않는 상태).
+ * 반환: { code, stdout, stderr, timedOut, stopped, durationMs }
  */
-export function runProcess(exe, args, { cwd, env = process.env, input, timeoutMs = 0, onLine } = {}) {
+export function runProcess(exe, args, { cwd, env = process.env, input, timeoutMs = 0, onLine, stopWhen } = {}) {
   return new Promise((resolve, reject) => {
     const started = Date.now();
     const child = spawn(exe, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"], ...SPAWN_GROUP });
@@ -53,10 +54,21 @@ export function runProcess(exe, args, { cwd, env = process.env, input, timeoutMs
     let stderr = "";
     let buffered = "";
     let timedOut = false;
+    let stopped = false;
+    let recent = "";
+    const watch = (d) => {
+      if (!stopWhen || stopped) return;
+      recent = (recent + d).slice(-4000);
+      if (stopWhen(recent)) {
+        stopped = true;
+        killTree(child.pid);
+      }
+    };
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
     child.stdout.on("data", (d) => {
       stdout += d;
+      watch(d);
       if (!onLine) return;
       buffered += d;
       const lines = buffered.split(/\r?\n/);
@@ -65,6 +77,7 @@ export function runProcess(exe, args, { cwd, env = process.env, input, timeoutMs
     });
     child.stderr.on("data", (d) => {
       stderr += d;
+      watch(d);
       if (stderr.length > 20000) stderr = stderr.slice(-20000);
     });
     child.stdin.on("error", () => {});
@@ -82,7 +95,7 @@ export function runProcess(exe, args, { cwd, env = process.env, input, timeoutMs
     child.on("close", (code) => {
       clearTimeout(timer);
       if (onLine && buffered) onLine(buffered);
-      resolve({ code, stdout, stderr: stderr.trim(), timedOut, durationMs: Date.now() - started });
+      resolve({ code, stdout, stderr: stderr.trim(), timedOut, stopped, durationMs: Date.now() - started });
     });
   });
 }

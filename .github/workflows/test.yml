@@ -30,6 +30,7 @@ jobs:
       - run: npm test
       - run: npm run test:update
       - run: node test/credstore-test.js
+      - run: node test/gemini-login-test.js
       - name: 엔진 설치 시험
         shell: bash
         run: |

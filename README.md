@@ -99,12 +99,15 @@ claude mcp add --scope user ai-bridge -- node ~/.ai-bridge/app/launcher/index.js
 
 - **추가**: "제미나이 ○○ 계정 추가해 줘" → 브라우저에서 그 계정으로 로그인. 브라우저가 다른 계정으로 로그인돼 있으면 계정 선택 화면에서 고르거나, 안내되는 주소를 InPrivate 창에 붙여 넣으세요.
 - **쓰기**: "○○ 계정으로 그려 줘 / 물어봐 줘" → 그 한 번만 그 계정. "기본 계정을 ○○로 바꿔 줘" → 이후 계속.
+- **다시 로그인**: "제미나이 다시 로그인해 줘" → 지우지 않고 그 계정을 새 로그인으로 바꿉니다. 로그인이 만료됐거나 상태에 "로그인 다시 필요"가 나올 때.
 - **지우기**: "○○ 계정 지워 줘" ("기본"과 지금 기본 계정은 지울 수 없음)
 - GPT는 계정마다 로그인 폴더(`~/.ai-bridge/profiles/gpt/<이름>`, Windows는 `%USERPROFILE%\.ai-bridge\…`)를 따로 둡니다.
 - Gemini는 로그인 자리가 하나뿐이라, 계정마다 로그인 값을 운영체제의 로그인 보관함에 보관해 두고 쓸 때 바꿔 넣습니다. 로그인 값은 화면이나 기록에 나오지 않습니다.
   - Windows: 자격 증명 관리자 `ai-bridge:antigravity:<이름>`
   - macOS: 키체인 (서비스 `ai-bridge`, 계정 `antigravity:<이름>`) — 실기기 미시험
   - Linux: Secret Service (같은 이름) — 실기기 미시험
+  - `gemini:antigravity` 항목은 Antigravity 앱과 같이 씁니다. 그래서 AI 브리지가 직접 로그인시킨 계정만 로그인된 것으로 봅니다. 새로 설치한 PC에 Antigravity 앱 등의 로그인이 남아 있어도, AI 브리지로 한 번 로그인해야 Gemini를 씁니다.
+  - 실행 중 Antigravity가 로그인을 요구하면(코드 붙여 넣기 화면) 바로 멈추고, 그 계정은 다시 로그인할 때까지 "로그인 다시 필요"로 표시합니다.
 - ChatGPT **무료** 계정은 이미지는 안 되지만 질문(ask_ai)은 됩니다.
 
 ## 폴더
@@ -184,6 +187,7 @@ npm test                                     ← 생성 없이 시험 (몇십 �
 npm run test:update                          ← 자동 업데이트 시험 (가짜 릴리스 서버)
 node test\install-test.js <빈 폴더> [gpt|gemini|all]   ← 엔진 CLI 받아 설치
 node test\credstore-test.js                  ← 로그인 보관함 (시험 전용 이름만 씀)
+node test\gemini-login-test.js               ← Gemini 로그인 판정 (Linux 전용, 가짜 보관함·가짜 agy)
 node test\live-test.js <참고 이미지 경로>      ← 실제 계정으로 GPT·Gemini 생성과 질문 (3~4분)
 ```
 

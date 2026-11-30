@@ -30,6 +30,7 @@ export function registerSetupTools(server, ctx) {
 - update: 엔진 CLI를 최신으로
 - login: 기본 브라우저에 로그인 탭을 연다. 사용자는 브라우저에서 로그인만 하면 된다 (gpt: ChatGPT, gemini: Google).
   account에 새 이름을 주면 그 이름의 계정을 추가한다 (예: "무료", "회사"). 생략하면 "기본" 계정.
+  이미 있는 계정이면 다시 로그인해서 바꾼다 (로그인이 만료됐거나 "로그인 다시 필요"일 때).
 - use_account: 그 엔진의 기본 계정을 account로 바꾼다 (이후 계정을 말하지 않은 요청에 쓰임)
 - remove_account: account 계정을 지운다 ("기본"과 지금 기본 계정은 못 지움)
 - check_update: AI 브리지 확장 프로그램의 새 버전을 GitHub에서 지금 확인하고, 있으면 받아서 적용 (engine 무시)`,
