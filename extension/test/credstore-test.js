@@ -53,7 +53,9 @@ try {
   assert.equal(await cred.credExistsFast(MAIN), false, "없는 항목을 있다고 하면 안 됨");
   put(MAIN, "go-keyring-base64:QQ==");
   assert.equal(await cred.credExists(MAIN), true);
-  assert.equal(await cred.credExistsFast(MAIN), true);
+  // 틀리면 cmdkey가 실제로 낸 출력을 보여 준다 (항목 이름·종류·사용자 이름만 나오고 값은 나오지 않는다)
+  const listing = process.platform === "win32" ? JSON.stringify(execFileSync("cmdkey.exe", [`/list:${MAIN}`], { encoding: "utf8" })) : "";
+  assert.equal(await cred.credExistsFast(MAIN), true, `있는 항목을 없다고 함 ${listing}`);
   await cred.credCopy(MAIN, `${PREFIX}가`);
   assert.equal(await cred.credExists(`${PREFIX}가`), true);
   if (get(MAIN) !== null) assert.equal(get(`${PREFIX}가`), get(MAIN));
