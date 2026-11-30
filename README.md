@@ -188,6 +188,7 @@ npm run test:update                          ← 자동 업데이트 시험 (가
 node test\install-test.js <빈 폴더> [gpt|gemini|all]   ← 엔진 CLI 받아 설치
 node test\credstore-test.js                  ← 로그인 보관함 (시험 전용 이름만 씀)
 node test\gemini-login-test.js               ← Gemini 로그인 판정 (Linux 전용, 가짜 보관함·가짜 agy)
+node test\login-prompt-probe.js              ← agy가 로그인을 요구할 때 실제로 내보내는 것 받아 적기 (보관함은 읽기만 함)
 node test\live-test.js <참고 이미지 경로>      ← 실제 계정으로 GPT·Gemini 생성과 질문 (3~4분)
 ```
 

@@ -73,9 +73,15 @@ function usageText(u) {
   return `토큰: 입력 ${u.input_tokens ?? "?"} (캐시 ${u.cache_read_tokens ?? 0}), 출력 ${u.output_tokens ?? "?"} (생각 ${u.thinking_tokens ?? 0})`;
 }
 
-// agy가 로그인을 요구하며 멈출 때 내는 것들: Google 로그인 주소, 코드 붙여 넣기 안내.
-// 결과 JSON 줄(모델의 답이 들어 있음)은 보지 않는다.
-export const LOGIN_PROMPT = /accounts\.google\.com|\/o\/oauth2|authorization code|paste (the |your )?(auth(orization)? )?code|enter (the |your )?(auth(orization)? )?code|sign in with google|코드를 (붙여|입력)/i;
+// agy가 로그인을 요구하며 멈출 때 stderr에 내는 것들. agy 1.5.20(Windows)에서 받아 적은 실제 출력:
+//   Authentication required. Please visit the URL to log in:
+//     https://accounts.google.com/o/oauth2/auth?…
+//   Waiting for authentication (timeout 60s)...
+//   Or, paste the authorization code here and press Enter:
+// 버전이 바뀌어 문구가 달라질 때를 대비해 비슷한 표현도 함께 본다. 결과 JSON 줄(모델의 답이 들어 있음)은 보지 않는다.
+// 문구 확인: node test/login-prompt-probe.js
+export const LOGIN_PROMPT =
+  /please visit the url to log in|waiting for authentication|accounts\.google\.com|\/o\/oauth2|authorization code|paste (the |your )?(auth(orization)? )?code|enter (the |your )?(auth(orization)? )?code|sign in with google|코드를 (붙여|입력)/i;
 
 /** agy -p 한 번. JSON 응답 { status, response, usage, duration_seconds, conversation_id }을 돌려준다. */
 async function print(agy, { prompt, cwd, model, effort, timeoutMs, account }) {
@@ -263,10 +269,12 @@ const engine = {
     let opened;
     const openedSignal = new Promise((resolve) => (opened = resolve));
     const job = exclusive("gemini", async () => {
-      const previous = await geminiPrepareLogin();
-      const acp = acpClient(agy.exe);
-      const timeout = setTimeout(() => acp.close(), 10 * 60 * 1000);
+      let previous = null;
+      let acp = null;
+      const timeout = setTimeout(() => acp?.close(), 10 * 60 * 1000);
       try {
+        previous = await geminiPrepareLogin();
+        acp = acpClient(agy.exe);
         const init = await acp.request("initialize", {
           protocolVersion: 1,
           clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
@@ -287,7 +295,7 @@ const engine = {
         opened(err);
       } finally {
         clearTimeout(timeout);
-        acp.close();
+        acp?.close();
         loginInProgress = null;
       }
     });

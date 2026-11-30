@@ -142,12 +142,24 @@ export async function credSwap(main, saveTo, loadFrom) {
   await unix.write(main, next);
 }
 
+/**
+ * cmdkey /list:<이름> 출력에 그 항목이 실제로 들어 있는지.
+ * 항목이 없어도 첫 줄("Currently stored credentials for <이름>:")에 이름이 나오므로 이름만 찾으면 안 된다.
+ * 있는 항목은 "Target: LegacyGeneric:target=<이름>" 줄로 나온다 (앞의 "Target:"은 언어마다 다르고 target= 뒤는 같다).
+ */
+export function cmdkeyHasTarget(stdout, target) {
+  const want = `target=${target}`.toLowerCase();
+  return String(stdout)
+    .split(/\r?\n/)
+    .some((line) => line.trim().toLowerCase().endsWith(want));
+}
+
 /** 항목이 있는지 빠르게 확인한다. 값은 쓰지 않는다. (Windows는 PowerShell 없이 cmdkey로) */
 export function credExistsFast(asciiTarget) {
   if (!IS_WIN) return credExists(asciiTarget);
   return new Promise((resolve) => {
     execFile("cmdkey.exe", [`/list:${asciiTarget}`], { encoding: "utf8", windowsHide: true, timeout: 10000 }, (err, stdout) =>
-      resolve(!err && String(stdout).toLowerCase().includes(asciiTarget.toLowerCase())),
+      resolve(!err && cmdkeyHasTarget(stdout, asciiTarget)),
     );
   });
 }

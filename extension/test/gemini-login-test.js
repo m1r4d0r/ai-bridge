@@ -44,13 +44,17 @@ Object.assign(process.env, {
   AI_BRIDGE_AUTO_UPDATE: "false",
 });
 
-// 가짜 agy: FAKE_AGY_MODE=login이면 코드 붙여 넣기 로그인을 띄운 채 기다리고, long이면 긴 결과 JSON을, 아니면 짧은 결과 JSON을 낸다.
+// 가짜 agy: FAKE_AGY_MODE=login이면 코드 붙여 넣기 로그인을 띄운 채 기다리고(agy 1.5.20이 실제로 내는 문구), long이면 긴 결과 JSON을, 아니면 짧은 결과 JSON을 낸다.
 fs.mkdirSync(path.join(dataDir, "agy"), { recursive: true });
 fs.writeFileSync(
   path.join(dataDir, "agy", "agy"),
   `#!/bin/sh
 if [ "$FAKE_AGY_MODE" = "login" ]; then
-  echo "Please visit https://accounts.google.com/o/oauth2/auth?client_id=x and paste the authorization code here:" >&2
+  echo "Authentication required. Please visit the URL to log in:" >&2
+  echo "  https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=x" >&2
+  echo "" >&2
+  echo "Waiting for authentication (timeout 60s)..." >&2
+  echo "Or, paste the authorization code here and press Enter:" >&2
   sleep 60
   exit 1
 fi

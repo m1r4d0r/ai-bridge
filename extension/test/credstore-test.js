@@ -40,7 +40,17 @@ function get(target) {
   return null; // Windows는 값을 꺼내 보지 않고 있는지만 본다
 }
 
+// cmdkey 출력 읽기: 항목이 없어도 첫 줄에 이름이 나온다 (실제 Windows 출력 그대로)
+assert.equal(cred.cmdkeyHasTarget("\r\nCurrently stored credentials for gemini:antigravity:\r\n\r\n* NONE *\r\n", "gemini:antigravity"), false);
+assert.equal(
+  cred.cmdkeyHasTarget("\r\nCurrently stored credentials for gemini:antigravity:\r\n\r\n    Target: LegacyGeneric:target=gemini:antigravity\r\n    Type: Generic\r\n", "gemini:antigravity"),
+  true,
+);
+assert.equal(cred.cmdkeyHasTarget("    Target: LegacyGeneric:target=gemini:antigravity2\r\n", "gemini:antigravity"), false);
+
 try {
+  assert.equal(await cred.credExists(MAIN), false);
+  assert.equal(await cred.credExistsFast(MAIN), false, "없는 항목을 있다고 하면 안 됨");
   put(MAIN, "go-keyring-base64:QQ==");
   assert.equal(await cred.credExists(MAIN), true);
   assert.equal(await cred.credExistsFast(MAIN), true);
@@ -61,6 +71,8 @@ try {
 
   assert.equal(await cred.credDelete(`${PREFIX}나`), true);
   assert.deepEqual(await cred.credList(PREFIX), [`${PREFIX}가`]);
+  assert.equal(await cred.credDelete(MAIN), true);
+  assert.equal(await cred.credExistsFast(MAIN), false, "지운 항목을 있다고 하면 안 됨");
   console.log(`보관함 시험 통과 (${process.platform})`);
 } finally {
   for (const t of [MAIN, `${PREFIX}가`, `${PREFIX}나`, `${PREFIX}다`]) await cred.credDelete(t).catch(() => {});
