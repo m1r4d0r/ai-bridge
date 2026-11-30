@@ -37,3 +37,8 @@ jobs:
           dir="$RUNNER_TEMP/engines"
           mkdir -p "$dir"
           node test/install-test.js "$dir" all
+      # 로그인 안 된 컴퓨터에서 agy가 실제로 무엇을 내보내는지 받아 적는다 (Actions 화면에서 직접 돌릴 때만).
+      - name: 로그인 화면 탐침
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: AI_BRIDGE_DATA_DIR="$RUNNER_TEMP/engines" node test/login-prompt-probe.js 40 "$RUNNER_TEMP/login-prompt-probe.txt"

@@ -75,7 +75,7 @@ function usageText(u) {
 
 // agy가 로그인을 요구하며 멈출 때 내는 것들: Google 로그인 주소, 코드 붙여 넣기 안내.
 // 결과 JSON 줄(모델의 답이 들어 있음)은 보지 않는다.
-const LOGIN_PROMPT = /accounts\.google\.com|\/o\/oauth2|authorization code|paste (the |your )?(auth(orization)? )?code|enter (the |your )?(auth(orization)? )?code|sign in with google|코드를 (붙여|입력)/i;
+export const LOGIN_PROMPT = /accounts\.google\.com|\/o\/oauth2|authorization code|paste (the |your )?(auth(orization)? )?code|enter (the |your )?(auth(orization)? )?code|sign in with google|코드를 (붙여|입력)/i;
 
 /** agy -p 한 번. JSON 응답 { status, response, usage, duration_seconds, conversation_id }을 돌려준다. */
 async function print(agy, { prompt, cwd, model, effort, timeoutMs, account }) {
