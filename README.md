@@ -42,6 +42,7 @@ Claude Code 안에서 Codex·Gemini CLI를 부르는 스킬은 이미 여럿 있
 ## 설치
 
 1. [Releases](https://github.com/saeoh-s5/ai-bridge/releases/latest)에서 `ai-bridge-<버전>.mcpb`를 내려받습니다.
+   - 이 파일 하나만 받으면 됩니다. 같은 화면의 `ai-bridge-core-<버전>.zip`, `.sha256`, Source code는 프로그램이 자동 업데이트에 쓰는 파일이라 받지 않아도 됩니다.
 2. Claude 앱 → **설정 → 데스크톱 앱 → 확장 프로그램 관리**를 열고, 받은 파일을 그 화면에 **끌어다 놓습니다**.
    - 파일을 고르는 버튼은 없고 끌어다 놓는 자리만 있습니다.
    - 더블클릭은 Microsoft Store판 Claude에서 "연결 프로그램"을 묻고 동작하지 않습니다. 위 화면에 끌어다 놓으세요.
@@ -200,7 +201,12 @@ GitHub에 올리면 `.github/workflows/test.yml`이 Windows·macOS·Linux에서 
 
 1. 세 파일의 `version`을 같은 값으로 올립니다: `extension\manifest.json`, `extension\package.json`, `extension\core.json`
    - `launcher\`나 패키지(dependencies)를 바꿨다면 `core.json`의 `runtime`과 `launcher\self-update.js`의 `RUNTIME`을 함께 1 올립니다 (사용자는 새 `.mcpb` 재설치).
-2. 시험 후 빌드: `node scripts\build.mjs` → `dist\release-<버전>\`에 파일 3개 (.mcpb, core zip, .sha256)
+2. 시험 후 빌드: `node scripts\build.mjs` → `dist\release-<버전>\`에 파일 3개. 셋 다 릴리스에 올립니다.
+   - `ai-bridge-<버전>.mcpb`: 처음 설치용. 껍데기 + core + 패키지 (약 52MB)
+   - `ai-bridge-core-<버전>.zip`: 자동 업데이트용. `core.json`과 `server\`만 묶은 것 (약 64KB). 이미 설치된 PC는 이것만 받아 기능을 바꿉니다.
+   - `ai-bridge-core-<버전>.zip.sha256`: core zip이 제대로 받아졌는지 대조하는 확인값
+   - core zip과 `.sha256`이 빠지면 2.4.2 이하의 껍데기는 업데이트하지 못합니다.
+   - 릴리스에 GitHub가 자동으로 붙이는 Source code (zip)도 쓰입니다: 릴리스 파일 서버가 막힌 곳에서는 2.4.3 이상의 껍데기가 거기서 core를 꺼냅니다.
 3. 커밋·push 후 릴리스: `gh release create v<버전> dist\release-<버전>\* --title <버전> --notes "…"` (태그는 반드시 `v`로 시작)
 
 릴리스를 올리는 GitHub 계정은 모든 사용자 PC로 코드를 보낼 수 있으므로 2단계 인증을 켜 두세요.
