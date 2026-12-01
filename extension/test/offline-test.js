@@ -252,7 +252,7 @@ const badRes = await newsResponse(bad);
 assert.equal(badRes.isError, true);
 assert.match(badRes.content[0].text, /GPT 그림 실패[\s\S]*사용 한도 초과/);
 assert.doesNotMatch(badRes.content.map((c) => c.text ?? "").join("\n"), /첨부/, "그림이 없으면 첨부 안내도 없음");
-const { ATTACH_NOTE } = await import("../server/tools/results.js");
+const { ATTACH_NOTE, REPORT_NOTE } = await import("../server/tools/results.js");
 const fakeImage = reg.startJob("image", "그림", [
   {
     key: "gpt",
@@ -261,11 +261,28 @@ const fakeImage = reg.startJob("image", "그림", [
       engine: { folder: "GPT", label: "Codex" }, account: "기본", effort: "low", durationMs: 1000,
       timing: { engineStart: 0, engineEnd: 1000 }, mdPath: path.join(tmp, "없는그림.md"),
       saved: [{ path: path.join(tmp, "big.png"), width: 10, height: 10, preview: { base64: "AA==" } }],
+      prompt: "노란 개나리 캐릭터\n하늘색 배경, 1:1", usageText: "토큰: 입력 1200 (캐시 0), 출력 340",
+    }),
+  },
+  {
+    key: "gemini",
+    label: "Gemini 그림",
+    run: async () => ({
+      engine: { folder: "Gemini", label: "Antigravity" }, account: "기본", effort: "low", durationMs: 1000,
+      timing: { engineStart: 0, engineEnd: 1000 }, mdPath: path.join(tmp, "없는그림2.md"),
+      saved: [{ path: path.join(tmp, "big2.png"), width: 10, height: 10, preview: { base64: "AA==" } }],
+      prompt: "노란 개나리 캐릭터\n하늘색 배경, 1:1", usageText: null,
     }),
   },
 ]);
 await reg.waitForNews(fakeImage, 2000);
-assert.ok((await newsResponse(fakeImage)).content.some((c) => c.text?.includes(ATTACH_NOTE)), "그림을 받으면 첨부해서 보여 주라는 안내");
+await sleep(100); // 두 그림이 모두 도착하게
+const imageRes = (await newsResponse(fakeImage)).content.map((c) => c.text ?? "").join("\n");
+assert.ok(imageRes.includes(ATTACH_NOTE), "그림을 받으면 첨부해서 보여 주라는 안내");
+assert.ok(imageRes.includes(REPORT_NOTE), "프롬프트와 토큰을 함께 알리라는 안내");
+assert.ok(imageRes.includes("프롬프트 (엔진에 그대로 넣은 것):\n노란 개나리 캐릭터\n하늘색 배경, 1:1"), "넣은 프롬프트가 그대로 실려야 함");
+assert.ok(imageRes.includes("토큰: 입력 1200 (캐시 0), 출력 340"), "엔진이 알려 준 토큰");
+assert.ok(imageRes.includes("토큰: 엔진이 알려 주지 않았습니다"), "토큰을 모르면 모른다고 적음");
 ok("도착하는 대로: 빠른 답 먼저·느린 답은 이어 받기·모두 오면 보고서 안내·실패 표시");
 
 // 작은 사본

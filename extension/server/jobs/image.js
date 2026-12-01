@@ -22,7 +22,7 @@ export function newWorkDir(now = new Date()) {
  * args: { engine, prompt, filename, folder, reference_paths, model, effort, allow_redraw, account,
  *         timeout_sec, icon_sizes, requestedAt }
  * 반환: { engine, account, saved: [{ path, width, height, preview, smalls }], mdPath, durationMs, model, effort,
- *         usageText, renamed, timing: { requestedAt, engineStart, engineEnd } }
+ *         usageText, prompt, renamed, timing: { requestedAt, engineStart, engineEnd } }
  */
 export async function generateImage(args) {
   const engine = getEngine(args.engine);
@@ -93,6 +93,7 @@ export async function generateImage(args) {
       model,
       effort,
       usageText: r.usageText,
+      prompt: args.prompt,
       timing,
       renamed: firstBase !== requestedBase ? { from: requestedBase, to: firstBase } : null,
     };

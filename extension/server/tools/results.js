@@ -25,7 +25,9 @@ async function imageArrival(job, item) {
   }
   lines.push(`기록: ${out.mdPath}`);
   if (out.renamed) lines.push(`같은 이름이 있어 "${out.renamed.from}" 대신 "${out.renamed.to}"로 저장했습니다.`);
-  if (out.usageText) lines.push(out.usageText);
+  // 사용자에게 보고할 때 그대로 옮길 두 가지: 쓴 토큰과, 엔진에 넣은 프롬프트
+  lines.push(out.usageText || "토큰: 엔진이 알려 주지 않았습니다");
+  if (out.prompt) lines.push(`프롬프트 (엔진에 그대로 넣은 것):\n${out.prompt}`);
   content.push({ type: "text", text: lines.join("\n") });
   return content;
 }
@@ -70,7 +72,7 @@ export async function newsResponse(job) {
       "이제 Claude 자신의 답도 더해 공통점·차이·추천을 정리한 비교 보고서를 쓰고, save_ai_report로 이 기록 파일에 붙여 저장하세요.",
     );
   }
-  if (job.type === "image" && fresh.some((it) => it.status === "done")) footer.push(ATTACH_NOTE);
+  if (job.type === "image" && fresh.some((it) => it.status === "done")) footer.push(ATTACH_NOTE, REPORT_NOTE);
   if (allDone && job.type === "image" && job.items.length > 1) footer.push(`모든 그림 도착 (요청부터 ${secondsSince(job)}초).`);
   if (allDone && job.type === "image" && job.items.some((it) => it.status === "done")) footer.push(await versionLine());
   if (footer.length) content.push({ type: "text", text: footer.join("\n") });
@@ -82,5 +84,9 @@ export async function newsResponse(job) {
 /** 그림을 받은 응답마다 붙는 안내. 도구 결과 속 미리보기는 모바일 앱 등에서 보이지 않는다. */
 export const ATTACH_NOTE =
   "사용자에게 보여 주기: 위 그림은 도구 결과 안에만 있어 모바일 앱 등에서는 보이지 않습니다. 파일을 대화에 첨부하는 도구(SendUserFile, present_files 등)가 있으면 위 '저장:' 파일(작은 사본이 있으면 그것도)을 답장에 첨부해 보여 주세요. 그런 도구가 없으면 저장 경로를 알려 주세요.";
+
+/** 그림을 받은 응답마다 붙는 안내. 사용자가 결과와 함께 무엇을 넣었고 얼마나 썼는지 바로 볼 수 있게 한다. */
+export const REPORT_NOTE =
+  "사용자에게 결과를 처음 알릴 때 꼭 함께 적을 것: ① 엔진에 넣은 프롬프트 전문 — 위 '프롬프트' 그대로, 줄이거나 다시 쓰지 않습니다 (여러 엔진에 같은 프롬프트를 넣었으면 한 번만). ② 엔진마다 쓴 토큰 — 위 '토큰:' 줄의 숫자 그대로. 엔진을 표로 비교한다면 '토큰' 행을 넣습니다.";
 
 export const WAIT_NOTE =`결과는 도착하는 대로 돌려준다: 다음 결과가 올 때까지만 기다리고(최대 ${config.responseWaitMs / 1000}초), 남은 결과가 있으면 응답에 작업 번호가 있다 → 받은 것을 사용자에게 먼저 보여 주고 get_job으로 이어 받는다.`;
