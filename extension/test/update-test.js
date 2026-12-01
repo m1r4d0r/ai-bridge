@@ -17,8 +17,10 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
+import zlib from "node:zlib";
 import { httpGet } from "../launcher/net.js";
 import { ZIP_TAR, renameWithRetry } from "../launcher/self-update.js";
+import { unzipEntries } from "../launcher/zip.js";
 
 // zip <base> 안의 <이름들>을 묶는다 (Linux의 GNU tar는 zip을 못 만든다)
 const ZIP_PY = `import os, sys, zipfile
@@ -71,15 +73,53 @@ function makeCore(version, runtime, { breakSha = false } = {}) {
   fs.writeFileSync(`${zip}.sha256`, `${sha}  ${name}\n`);
 }
 
+/** 이름이 UTF-8인 zip을 직접 쓴다 (영어 Windows의 tar.exe는 한글 이름에서 죽어서 시험 자료를 만들지 못한다). */
+function writeZip(zipPath, entries) {
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  for (const { name, data } of entries) {
+    const nameBuf = Buffer.from(name, "utf8");
+    const packed = zlib.deflateRawSync(data);
+    const head = Buffer.alloc(26);
+    head.writeUInt16LE(20, 0); // 푸는 데 필요한 버전
+    head.writeUInt16LE(0x0800, 2); // 이름이 UTF-8
+    head.writeUInt16LE(8, 4); // deflate
+    head.writeUInt32LE(0x00210000, 6); // 시각·날짜 (1980-01-01)
+    head.writeUInt32LE(zlib.crc32(data) >>> 0, 10);
+    head.writeUInt32LE(packed.length, 14);
+    head.writeUInt32LE(data.length, 18);
+    head.writeUInt16LE(nameBuf.length, 22);
+    const local = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), head, nameBuf, packed]);
+    const tail = Buffer.alloc(14); // 설명 길이·디스크·속성(모두 0) + 파일 내용 위치
+    tail.writeUInt32LE(offset, 10);
+    centrals.push(Buffer.concat([Buffer.from([0x50, 0x4b, 0x01, 0x02, 20, 0]), head, tail, nameBuf]));
+    locals.push(local);
+    offset += local.length;
+  }
+  const central = Buffer.concat(centrals);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(entries.length, 8);
+  end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(central.length, 12);
+  end.writeUInt32LE(offset, 16);
+  fs.writeFileSync(zipPath, Buffer.concat([...locals, central, end]));
+}
+
 /** GitHub가 주는 소스 묶음처럼 "<저장소>-<버전>/extension/…" 꼴의 zip을 만든다 (릴리스 파일은 없음). */
 function makeArchive(version, runtime) {
-  const stage = path.join(tmp, `stage-${version}`);
   const top = `repo-${version}`;
-  fs.cpSync(coreDir(version, runtime), path.join(stage, top, "extension"), { recursive: true });
-  fs.mkdirSync(path.join(stage, top, "docs"), { recursive: true });
-  fs.writeFileSync(path.join(stage, top, "docs", "한글 문서.md"), "# 소스 묶음에 든 다른 파일\n");
-  fs.writeFileSync(path.join(stage, top, "README.md"), "# test\n");
-  zipInto(path.join(archives, `${version}.zip`), stage, top);
+  const dir = coreDir(version, runtime);
+  const entries = [
+    { name: `${top}/README.md`, data: Buffer.from("# test\n") },
+    { name: `${top}/docs/한글 문서.md`, data: Buffer.from("# 소스 묶음에 든 다른 파일\n") },
+  ];
+  for (const rel of fs.readdirSync(dir, { recursive: true })) {
+    const full = path.join(dir, rel);
+    if (fs.statSync(full).isFile()) entries.push({ name: `${top}/extension/${rel.split(path.sep).join("/")}`, data: fs.readFileSync(full) });
+  }
+  writeZip(path.join(archives, `${version}.zip`), entries);
 }
 
 makeCore("9.9.7", 2, { breakSha: true });
@@ -228,6 +268,16 @@ assert.match(msg, /9\.9\.10 → 9\.9\.11/);
 assert.equal(readState().failure, null);
 ok("둘 다 못 받으면 기록·알림(릴리스 주소)을 남기고, 받을 수 있게 되면 받음");
 await client.close();
+
+// zip 직접 읽기: 이 운영체제의 도구(tar·python)가 만든 zip에서 고른 파일만 꺼내고, 원래 파일과 같은지 본다
+const picked = unzipEntries(fs.readFileSync(path.join(files, "ai-bridge-core-9.9.9.zip")), (n) => n === "core.json" || n === "server/core.js");
+assert.deepEqual(picked.map((e) => e.name).sort(), ["core.json", "server/core.js"]);
+assert.deepEqual(picked.find((e) => e.name === "server/core.js").data, fs.readFileSync(path.join(root, "server", "core.js")));
+assert.equal(JSON.parse(picked.find((e) => e.name === "core.json").data).version, "9.9.9");
+const korean = unzipEntries(fs.readFileSync(path.join(archives, "9.9.10.zip")), (n) => n.endsWith(".md"));
+assert.deepEqual(korean.map((e) => e.name).sort(), ["repo-9.9.10/README.md", "repo-9.9.10/docs/한글 문서.md"]);
+assert.throws(() => unzipEntries(Buffer.from("zip이 아닌 것"), () => true), /zip 파일이 아닙니다/);
+ok("zip 직접 읽기: 고른 파일만, 한글 이름, 깨진 파일 거절");
 
 // 응답하지 않는 주소가 앞에 있어도 다음 주소로 받는다 (이름 하나에 주소 여럿인 서버)
 const twoAddresses = async () => [

@@ -12,6 +12,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { httpGet } from "./net.js";
+import { unzipEntries } from "./zip.js";
 
 export const DEFAULT_REPO = "saeoh-s5/ai-bridge";
 // 껍데기와 core 사이의 약속 번호. 껍데기가 제공하는 패키지(node_modules)나 core를 부르는 방식이 바뀌면 올린다.
@@ -240,32 +241,22 @@ export class SelfUpdater {
     }
 
     // 릴리스 파일을 못 받았다: 같은 버전의 소스 묶음에서 꺼낸다.
-    const src = path.join(this.dir, `${version}.src`);
-    const srcZip = path.join(this.dir, `source-${version}.zip`);
+    // 묶음 안은 "<저장소>-<버전>/extension/…" 꼴이다. 필요한 두 가지만 직접 꺼낸다 (다른 파일은 디스크에 쓰지 않는다).
     try {
-      fs.rmSync(src, { recursive: true, force: true });
-      fs.mkdirSync(src, { recursive: true });
-      fs.writeFileSync(srcZip, await download(`${this.archiveBase}/${this.repo}/zip/refs/tags/v${version}`));
-      await extractZip(srcZip, src);
-      // 묶음 안은 "<저장소>-<버전>/extension/…" 꼴이다.
-      const top = fs.readdirSync(src, { withFileTypes: true }).filter((e) => e.isDirectory());
-      const ext = top.length === 1 ? path.join(src, top[0].name, "extension") : "";
-      if (!ext || !fs.existsSync(path.join(ext, "core.json")) || !fs.existsSync(path.join(ext, "server"))) {
-        throw new Error("소스 묶음에 extension/core.json과 extension/server가 없습니다");
+      const archive = await download(`${this.archiveBase}/${this.repo}/zip/refs/tags/v${version}`);
+      const wanted = /^[^/]+\/extension\/(core\.json|server\/.+)$/;
+      for (const { name, data } of unzipEntries(archive, (n) => wanted.test(n))) {
+        const parts = wanted.exec(name)[1].split("/");
+        if (parts.some((p) => p === "" || p === "." || p === ".." || /[\\:]/.test(p))) throw new Error(`소스 묶음에 이상한 경로가 있습니다: ${name}`);
+        const file = path.join(dest, ...parts);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, data);
       }
-      fs.cpSync(path.join(ext, "core.json"), path.join(dest, "core.json"));
-      fs.cpSync(path.join(ext, "server"), path.join(dest, "server"), { recursive: true });
+      if (!readCoreInfo(dest)) throw new Error("소스 묶음에 extension/core.json과 extension/server가 없습니다");
       console.error(`[ai-bridge] 릴리스 파일을 받지 못해 소스 묶음에서 core ${version}을(를) 꺼냈습니다: ${releaseError.message}`);
       return "archive";
     } catch (err) {
-      throw new UpdateError(
-        "download",
-        `릴리스 파일: ${releaseError.message} / 소스 묶음: ${err.message}`,
-        version,
-      );
-    } finally {
-      fs.rmSync(srcZip, { force: true });
-      fs.rmSync(src, { recursive: true, force: true, maxRetries: 8, retryDelay: 500 });
+      throw new UpdateError("download", `릴리스 파일: ${releaseError.message} / 소스 묶음: ${err.message}`, version);
     }
   }
 
