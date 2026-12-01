@@ -6,6 +6,7 @@ import { config, ENGINE_IDS } from "../config.js";
 import { ENGINES, findInstall, getEngine } from "../engines/index.js";
 import { exclusive } from "../queue.js";
 import { engineState } from "../state.js";
+import { forgetChecks } from "./preflight.js";
 import { errorResponse, startHeartbeat, text } from "./respond.js";
 
 export function registerSetupTools(server, ctx) {
@@ -27,7 +28,7 @@ export function registerSetupTools(server, ctx) {
       title: "AI 브리지 설정",
       description: `엔진 설치·업데이트·로그인·계정 관리, 확장 프로그램 업데이트 확인. 사용자가 요청했거나 ai_status에서 필요하다고 나왔을 때만 쓴다.
 - install: 엔진 CLI 설치 (gpt: Codex 약 190MB, gemini: Antigravity 약 240MB). Node.js 불필요. 1~3분.
-  설치는 사용자가 좋다고 한 뒤에 한다. 엔진이 없으면 길게 설명하지 말고 "○○를 쓰려면 엔진을 먼저 설치해야 해요. 설치할까요?"처럼 짧게 묻는다.
+  설치·로그인은 사용자가 좋다고 한 뒤에 한다. 안 되어 있으면 길게 설명하지 말고 "○○를 쓰려면 엔진을 먼저 설치해야 해요. 설치할까요?", "○○ 계정으로 로그인해야 해요. 브라우저에 로그인 창을 열까요?"처럼 짧게 묻는다.
 - update: 엔진 CLI를 최신으로
 - login: 기본 브라우저에 로그인 탭을 연다. 사용자는 브라우저에서 로그인만 하면 된다 (gpt: ChatGPT, gemini: Google).
   account에 새 이름을 주면 그 이름의 계정을 추가한다 (예: "무료", "회사"). 생략하면 "기본" 계정.
@@ -51,6 +52,7 @@ export function registerSetupTools(server, ctx) {
         }
         if (!engineId) throw new Error("engine(gpt 또는 gemini)을 정해 주세요.");
         const engine = getEngine(engineId);
+        forgetChecks(); // 설치·로그인·계정이 바뀌니, 다음 요청에서 준비 상태를 다시 본다
         const name = accountName(account) ?? DEFAULT_ACCOUNT;
         if (action === "login") return text(await engine.startLogin(name));
         if (action === "use_account") {
@@ -70,10 +72,14 @@ export function registerSetupTools(server, ctx) {
         });
         if (action === "install") {
           const now = await findInstall(engine);
+          const login = await engine.loginStatus(defaultAccount(engine.id)).catch(() => null);
+          const who = engine.id === "gpt" ? "ChatGPT" : "Google";
           return text(
             `${engine.label} CLI ${r.to} 설치 완료.` +
               (now ? `\n지금 쓰는 것: ${now.version ?? "?"} (${engine.sourceLabel(now.source)})` : "") +
-              `\n로그인이 안 되어 있으면 다음 단계: ai_setup (engine: ${engine.id}, action: login)`,
+              (login?.loggedIn
+                ? "\n이미 로그인되어 있어 바로 쓸 수 있습니다. 하던 요청이 있으면 그대로 다시 실행하세요."
+                : `\n아직 로그인되어 있지 않습니다. 사용자에게 "설치가 끝났어요. 이제 ${who} 계정으로 로그인해야 해요. 브라우저에 로그인 창을 열까요?"라고만 묻고, 좋다고 하면 ai_setup (engine: ${engine.id}, action: login)`),
           );
         }
         return text(r.from === r.to ? `${engine.label} CLI ${r.to}: 이미 최신입니다.` : `${engine.label} CLI를 ${r.from ?? "없음"} → ${r.to}(으)로 업데이트했습니다.`);

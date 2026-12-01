@@ -35,7 +35,7 @@ const { makePreview } = await import("../server/preview.js");
 const { writeImageRecord, writeAnswerRecord, appendReport } = await import("../server/record.js");
 const { track, exclusive, isIdle } = await import("../server/queue.js");
 const { addNotice, takeNotices } = await import("../server/state.js");
-const { installNotice, installSentence } = await import("../server/tools/preflight.js");
+const { preflight, setupNotice, setupSentence } = await import("../server/tools/preflight.js");
 
 let passed = 0;
 const ok = (name) => {
@@ -301,26 +301,73 @@ assert.deepEqual(takeNotices(), ["알림 1", "알림 2"]);
 assert.deepEqual(takeNotices(), []);
 ok("알림: 쌓았다가 다음 응답에 한 번만");
 
-// 엔진이 없을 때: 시작하기 전에 알아채고, 사용자에게 물어볼 한 문장을 준다
-const only = (...have) => (id) => have.includes(id);
-assert.equal(installNotice("image", ["gpt"], only("gpt")), null);
-assert.equal(installNotice("ask", ["gpt", "gemini"], only("gpt", "gemini")), null);
-assert.equal(installSentence("image", ["gpt"], ["gpt"]), "GPT로 그리려면 엔진을 먼저 설치해야 해요 (약 190MB, 1~3분). 설치할까요?");
-assert.equal(installSentence("image", ["gemini"], ["gemini"]), "Gemini로 그리려면 엔진을 먼저 설치해야 해요 (약 240MB, 1~3분). 설치할까요?");
-assert.equal(
-  installSentence("image", ["gpt", "gemini"], ["gpt", "gemini"]),
-  "GPT와 Gemini로 그리려면 두 엔진을 먼저 설치해야 해요 (GPT 약 190MB, Gemini 약 240MB, 몇 분 걸려요). 설치할까요?",
-);
-assert.equal(
-  installSentence("ask", ["gpt", "gemini"], ["gemini"]),
-  "Gemini에게도 물어보려면 엔진을 먼저 설치해야 해요 (약 240MB, 1~3분). 설치할까요? (설치 없이 GPT만 쓸 수도 있어요.)",
-);
-const need = installNotice("image", ["gpt", "gemini"], only("gpt"));
-assert.match(need, /^\[설치 필요\] 이 PC에는 Gemini \(Antigravity\) 엔진이 아직 설치되어 있지 않아 시작하지 않았습니다\./);
-assert.match(need, /한 문장으로만 물어보세요/);
-assert.match(need, /1\. ai_setup \(engine: gemini, action: install\)/);
-assert.doesNotMatch(need, /engine: gpt/, "설치된 엔진은 설치하라고 하지 않음");
-ok("엔진이 없으면 시작 전에 알아채고 \"설치할까요?\" 한 문장을 안내");
+// 시작 전 점검: 엔진이 없거나 로그인이 안 됐으면 시작하지 않고, 사용자에게 물어볼 한 문장을 준다
+const needs = (...list) => Object.fromEntries(list.map(([id, need, account = "기본"]) => [id, { need, account }]));
+for (const [kind, ids, need, sentence] of [
+  ["image", ["gpt"], needs(["gpt", "install"]), "GPT로 그리려면 엔진을 먼저 설치해야 해요 (약 190MB, 1~3분). 설치할까요?"],
+  ["image", ["gemini"], needs(["gemini", "install"]), "Gemini로 그리려면 엔진을 먼저 설치해야 해요 (약 240MB, 1~3분). 설치할까요?"],
+  [
+    "image",
+    ["gpt", "gemini"],
+    needs(["gpt", "install"], ["gemini", "install"]),
+    "GPT와 Gemini로 그리려면 두 엔진을 먼저 설치해야 해요 (GPT 약 190MB, Gemini 약 240MB, 몇 분 걸려요). 설치할까요?",
+  ],
+  [
+    "ask",
+    ["gpt", "gemini"],
+    needs(["gemini", "install"]),
+    "Gemini에게도 물어보려면 엔진을 먼저 설치해야 해요 (약 240MB, 1~3분). 설치할까요? (설치 없이 GPT만 쓸 수도 있어요.)",
+  ],
+  ["image", ["gpt"], needs(["gpt", "login"]), "GPT로 그리려면 ChatGPT 계정으로 로그인해야 해요. 브라우저에 로그인 창을 열까요?"],
+  [
+    "ask",
+    ["gpt", "gemini"],
+    needs(["gpt", "login"], ["gemini", "login"]),
+    "GPT와 Gemini에게 물어보려면 ChatGPT 계정과 Google 계정으로 각각 로그인해야 해요. 브라우저에 로그인 창을 열까요?",
+  ],
+  [
+    "image",
+    ["gpt", "gemini"],
+    needs(["gemini", "login", "무료"]),
+    'Gemini로도 그리려면 Google 계정("무료")으로 로그인해야 해요. 브라우저에 로그인 창을 열까요? (로그인 없이 GPT만 쓸 수도 있어요.)',
+  ],
+  [
+    "image",
+    ["gpt", "gemini"],
+    needs(["gpt", "login"], ["gemini", "install"]),
+    "GPT는 ChatGPT 계정 로그인이, Gemini는 엔진 설치(약 240MB, 1~3분)가 먼저 필요해요. 진행할까요?",
+  ],
+]) assert.equal(setupSentence(kind, ids, need), sentence);
+
+const engineStates = { gpt: "ok", gemini: "ok" };
+const asked = [];
+const fakeCheck = async (id, account) => {
+  asked.push(`${id}:${account}`);
+  return engineStates[id];
+};
+assert.equal(await preflight("ask", ["gpt", "gemini"], () => undefined, fakeCheck), null, "모두 준비됐으면 그냥 진행");
+engineStates.gemini = "login";
+let setup = await preflight("ask", ["gpt", "gemini"], (id) => (id === "gemini" ? "무료" : undefined), fakeCheck);
+assert.ok(asked.includes("gemini:무료"), "사용자가 말한 계정으로 확인해야 함");
+assert.ok(setup.startsWith("[로그인 필요] 이 PC에서 아직 안 된 것이 있어 시작하지 않았습니다: Gemini (Antigravity) 로그인."), setup);
+assert.ok(setup.includes("한 문장으로만 물어보세요"));
+assert.ok(setup.includes('1. ai_setup (engine: gemini, action: login, account: "무료")'), setup);
+assert.ok(setup.includes("2. 같은 요청을 그대로 다시 실행"));
+assert.ok(!setup.includes("engine: gpt"), "준비된 엔진은 건드리라고 하지 않음");
+engineStates.gpt = "install";
+setup = await preflight("image", ["gpt", "gemini"], () => undefined, fakeCheck);
+assert.ok(setup.startsWith("[준비 필요]") && setup.includes("GPT (Codex) 엔진 설치, Gemini (Antigravity) 로그인."), setup);
+const stepLines = setup.split("\n").filter((l) => /^\d\. /.test(l));
+assert.equal(stepLines.length, 3);
+assert.ok(stepLines[0].startsWith("1. ai_setup (engine: gpt, action: install)"));
+assert.ok(stepLines[1].startsWith("2. ai_setup (engine: gemini, action: login)"));
+assert.ok(stepLines[2].startsWith("3. 같은 요청"));
+assert.ok(setupNotice("image", ["gpt"], needs(["gpt", "install"])).startsWith("[설치 필요]"));
+const broken = async () => {
+  throw new Error("확인 실패");
+};
+assert.equal(await preflight("image", ["gpt"], () => undefined, broken), null, "확인 자체가 실패하면 막지 않음");
+ok("시작 전 점검: 설치·로그인이 안 됐으면 시작하지 않고 물어볼 한 문장을 안내");
 
 // MCP 서버
 const launcher = process.argv[2] ?? path.join(root, "launcher", "index.js");
@@ -354,7 +401,7 @@ if (HAS_ENGINES) {
 } else {
   // 엔진이 없는 PC: 시작하기 전에 알아채고, 실패가 아니라 "설치할까요?"로 묻게 한다 (작업을 만들지 않는다)
   assert.notEqual(missing.isError, true);
-  assert.match(missing.content[0].text, /^\[설치 필요\]/);
+  assert.ok(missing.content[0].text.startsWith("[설치 필요]"), missing.content[0].text);
   assert.ok(missing.content[0].text.includes('"GPT로 그리려면 엔진을 먼저 설치해야 해요 (약 190MB, 1~3분). 설치할까요?"'), missing.content[0].text);
   assert.doesNotMatch(missing.content[0].text, /작업 번호/);
   const countAnswers = () => (fs.existsSync(config.answersDir) ? fs.readdirSync(config.answersDir).length : 0);

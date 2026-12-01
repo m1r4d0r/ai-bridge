@@ -124,6 +124,16 @@ async function geminiActivate(name) {
   writeEngineState("gemini", { current: name });
 }
 
+/**
+ * name 계정으로 바로 실행할 수 있는지 가볍게 본다 (실행 전 점검용. 보관함의 값은 읽지 않는다).
+ * geminiActivate가 성공할 조건과 같다: 지금 들어가 있는 계정이거나, 그 계정의 보관본이 있거나.
+ */
+export async function geminiReady(name) {
+  if ((engineState("gemini").needsLogin ?? []).includes(name)) return false;
+  if ((await mainExists()) && madeByBridge(geminiCurrent()) && geminiCurrent() === name) return true;
+  return credExistsFast(GEMINI_PREFIX + name);
+}
+
 /** 실행 중 로그인 화면으로 빠진 계정: 다시 로그인할 때까지 쓰지 않는다. */
 export function geminiMarkNeedsLogin(name) {
   const list = engineState("gemini").needsLogin ?? [];

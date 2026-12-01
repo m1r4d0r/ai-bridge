@@ -7,15 +7,15 @@ import { getEngine } from "../engines/index.js";
 import { generateImage } from "../jobs/image.js";
 import { startJob, waitForNews } from "../jobs/registry.js";
 import { track } from "../queue.js";
-import { installNotice } from "./preflight.js";
+import { preflight } from "./preflight.js";
 import { WAIT_NOTE, newsResponse } from "./results.js";
-import { startHeartbeat, text } from "./respond.js";
+import { errorResponse, startHeartbeat, text } from "./respond.js";
 
 const DESCRIPTION = `이미지를 생성해 PC에 저장하고 대화용 미리보기를 돌려준다. 사용자의 구독 로그인을 쓰며 API 키는 쓰지 않는다.
 - engine: "gpt" = ChatGPT 유료 구독의 Codex(GPT 이미지), "gemini" = Google 계정의 Antigravity(Nano Banana 2, 무료 계정도 가능).
   사용자가 "GPT로"/"제미나이로"라고 하면 그 엔진, "둘 다로"라고 하면 engines: ["gpt","gemini"], 말이 없으면 생략(설정 기본값 ${config.defaultEngine}).
   지시를 정확히 따라야 하는 작업(색·개수·겹침 순서 지정)은 GPT가 더 잘 따른다. Gemini는 2~4배 느리다.
-- 엔진이 이 PC에 설치되어 있지 않으면 시작하지 않고 "[설치 필요]"로 답한다. 그 답에 적힌 한 문장으로 사용자에게 설치할지만 묻고, 좋다고 하면 ai_setup install → (필요하면 login) → 같은 요청을 다시 한다.
+- 시작하기 전에 엔진이 설치·로그인되어 있는지 먼저 본다. 안 되어 있으면 시작하지 않고 "[설치 필요]"·"[로그인 필요]"로 답한다. 그 답에 적힌 한 문장으로만 사용자에게 묻고, 좋다고 하면 답에 적힌 순서(ai_setup install·login)대로 한 뒤 같은 요청을 다시 한다.
 - ${WAIT_NOTE}
 - 받은 그림은 도구 결과 안에만 보여 모바일 앱에서는 안 보인다 → 파일 첨부 도구(SendUserFile, present_files 등)가 있으면 저장된 파일을 답장에 첨부해 보여 준다.
 - prompt는 고치지 않고 그대로 엔진에 넘어간다. 장면·스타일·화면비(예: 16:9, 1:1, 세로 9:16)·글자 내용을 프롬프트 안에 모두 적을 것.
@@ -55,9 +55,13 @@ export function registerImageTools(server) {
     },
     async (args, extra) => {
       const ids = [...new Set(args.engines?.length ? args.engines : [args.engine ?? config.defaultEngine])];
-      // 시작하기 전에: 쓰려는 엔진이 설치돼 있지 않으면 그리지 않고 설치할지부터 묻게 한다
-      const notice = installNotice("image", ids);
-      if (notice) return text(notice);
+      // 시작하기 전에: 쓰려는 엔진이 설치·로그인돼 있지 않으면 그리지 않고, 무엇을 할지부터 묻게 한다
+      try {
+        const notice = await preflight("image", ids, () => args.account);
+        if (notice) return text(notice);
+      } catch (err) {
+        return errorResponse(err);
+      }
       const multi = ids.length > 1;
       const requestedAt = new Date();
       const job = startJob(
