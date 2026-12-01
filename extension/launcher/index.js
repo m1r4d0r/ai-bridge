@@ -32,7 +32,8 @@ console.error(
   `[ai-bridge] 껍데기 ${launcherVersion} · 기능 ${host.core.version} (${host.source}) · 업데이트 ${updater.enabled ? updater.releasesUrl : "꺼짐"}`,
 );
 
-if (updater.isDue()) {
+// 시작할 때는 항상 한 번 확인한다 (GitHub API를 쓰지 않아 횟수 제한에 걸리지 않는다). 그 뒤로는 도구를 쓸 때 3시간마다.
+if (updater.enabled) {
   host.checkAndApply().then(
     (msg) => console.error(`[ai-bridge] ${msg}`),
     (err) => console.error("[ai-bridge] 업데이트 확인 실패:", err.message),

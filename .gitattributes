@@ -1,0 +1,7 @@
+# 줄바꿈을 LF로 고정한다. Windows에서 받아도 같은 파일이 되어, 어느 PC에서 빌드하든 core 내용이 같다.
+* text=auto eol=lf
+*.png binary
+*.gif binary
+*.ico binary
+*.zip binary
+*.mcpb binary

@@ -34,14 +34,14 @@ Claude Code 안에서 Codex·Gemini CLI를 부르는 스킬은 이미 여럿 있
   | macOS | Claude 데스크톱 앱 | ⚠️ **실기기에서 아직 시험하지 못했습니다** |
   | Linux | Claude Code (터미널판. Linux용 데스크톱 앱은 없음) | ⚠️ **실기기에서 아직 시험하지 못했습니다** |
 
-  macOS·Linux는 코드로 할 수 있는 부분까지만 맞춰 두었습니다. GitHub의 macOS·Linux 컴퓨터에서 자동 시험(엔진 설치·실행, 자동 업데이트, macOS 키체인 다루기)은 통과하지만 — Linux의 로그인 보관함(Secret Service)은 시험 환경에 없어 확인하지 못했고 — 실제 로그인·이미지 생성·Claude 앱 설치는 아직 해 보지 않았습니다. 해 보시고 문제가 있으면 [Issues](https://github.com/m1r4d0r/ai-bridge/issues)에 알려 주세요.
+  macOS·Linux는 코드로 할 수 있는 부분까지만 맞춰 두었습니다. GitHub의 macOS·Linux 컴퓨터에서 자동 시험(엔진 설치·실행, 자동 업데이트, macOS 키체인 다루기)은 통과하지만 — Linux의 로그인 보관함(Secret Service)은 시험 환경에 없어 확인하지 못했고 — 실제 로그인·이미지 생성·Claude 앱 설치는 아직 해 보지 않았습니다. 해 보시고 문제가 있으면 [Issues](https://github.com/saeoh-s5/ai-bridge/issues)에 알려 주세요.
 - GPT로 그리려면: **ChatGPT 유료 구독**(Plus 이상). 무료 계정은 Codex 이미지 생성이 막혀 있습니다.
 - Gemini로 그리려면: **Google 계정** (무료도 가능, 주간 한도 있음. Google AI Pro/Ultra는 한도가 큼)
 - 둘 중 하나만 있어도 됩니다.
 
 ## 설치
 
-1. [Releases](https://github.com/m1r4d0r/ai-bridge/releases/latest)에서 `ai-bridge-<버전>.mcpb`를 내려받습니다.
+1. [Releases](https://github.com/saeoh-s5/ai-bridge/releases/latest)에서 `ai-bridge-<버전>.mcpb`를 내려받습니다.
 2. Claude 앱 → **설정 → 데스크톱 앱 → 확장 프로그램 관리**를 열고, 받은 파일을 그 화면에 **끌어다 놓습니다**.
    - 파일을 고르는 버튼은 없고 끌어다 놓는 자리만 있습니다.
    - 더블클릭은 Microsoft Store판 Claude에서 "연결 프로그램"을 묻고 동작하지 않습니다. 위 화면에 끌어다 놓으세요.
@@ -58,7 +58,7 @@ Node.js 20.9 이상과 `unzip`이 필요합니다.
 
 ```bash
 mkdir -p ~/.ai-bridge/app && cd ~/.ai-bridge/app
-curl -LO https://github.com/m1r4d0r/ai-bridge/releases/latest/download/ai-bridge-<버전>.mcpb
+curl -LO https://github.com/saeoh-s5/ai-bridge/releases/latest/download/ai-bridge-<버전>.mcpb
 unzip -o ai-bridge-<버전>.mcpb && rm ai-bridge-<버전>.mcpb
 claude mcp add --scope user ai-bridge -- node ~/.ai-bridge/app/launcher/index.js
 ```
@@ -138,8 +138,10 @@ claude mcp add --scope user ai-bridge -- node ~/.ai-bridge/app/launcher/index.js
 
 ## 업데이트
 
-- 하루 한 번 이 저장소의 [Releases](https://github.com/m1r4d0r/ai-bridge/releases)를 확인해, 새 버전을 받으면 확인값(sha256) 검사 후 작업이 없을 때 **바로** 적용합니다.
+- 시작할 때와 쓰는 동안 3시간마다 이 저장소의 [Releases](https://github.com/saeoh-s5/ai-bridge/releases)를 확인해, 새 버전을 받으면 확인값(sha256) 검사 후 작업이 없을 때 **바로** 적용합니다.
 - 적용에 실패하면 이전 버전을 그대로 씁니다. 지금 바로 확인: "AI 브리지 업데이트 확인해 줘".
+- 학교·회사망처럼 일부가 막힌 곳을 위해: 서버 주소 하나가 응답하지 않으면 다른 주소로 받고, 릴리스 파일 서버(`release-assets.githubusercontent.com`)가 막혀 있으면 같은 버전의 소스 묶음(`codeload.github.com`)에서 받습니다. GitHub API는 쓰지 않습니다 (여러 PC가 같은 IP로 나가는 곳에서 횟수 제한에 걸리지 않도록).
+- 그래도 받지 못하면 30분 뒤 다시 시도하고, 새 버전의 릴리스 주소를 알림으로 보여 줍니다. 그 주소에서 `.mcpb`를 받아 다시 설치하면 됩니다. 상태("AI 브리지 상태 확인해 줘")에도 "업데이트 문제"로 나옵니다.
 - 껍데기를 바꿔야 하는 큰 변경은 자동 적용하지 않고 새 `.mcpb` 설치를 안내합니다.
 
 ## 제거

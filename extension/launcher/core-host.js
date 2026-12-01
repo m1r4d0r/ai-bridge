@@ -91,13 +91,18 @@ export class CoreHost {
     else if (this.updater.isDue()) this.checkAndApply().catch((err) => console.error("[ai-bridge] 업데이트 확인 실패:", err.message));
   }
 
-  /** 새 버전을 확인하고, 받았으면 작업이 없을 때 적용한다. 결과를 한 줄로 돌려준다. */
+  /**
+   * 새 버전을 확인하고, 받았으면 작업이 없을 때 적용한다. 결과를 글로 돌려준다.
+   * 자동 확인(manual 아님)에서 새 버전을 받지 못했으면, 다음 도구 응답에 직접 받을 곳을 알림으로 붙인다 (같은 버전은 하루 한 번).
+   */
   async checkAndApply({ manual = false } = {}) {
     let r;
     try {
       r = await this.updater.check(this.core.version, { manual });
     } catch (err) {
-      return `업데이트 확인 실패: ${err.message}`;
+      const text = this.updater.failureText(err);
+      if (!manual && this.updater.shouldNotify(err)) this.notices.push(text);
+      return text;
     }
     switch (r.status) {
       case "disabled":

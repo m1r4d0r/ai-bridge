@@ -338,7 +338,7 @@ for (const line of [
   "■ GPT (Codex)",
   "■ Gemini (Antigravity)",
   ...(HAS_ENGINES ? ["· 기본 ★: 로그인됨"] : ["설치 안 됨"]),
-  "업데이트 받는 곳: https://github.com/m1r4d0r/ai-bridge/releases",
+  "업데이트 받는 곳: https://github.com/saeoh-s5/ai-bridge/releases",
   "자동 업데이트: 꺼짐",
 ]) assert.ok(st.includes(line), `상태에 "${line}"가 있어야 함\n${st}`);
 console.log(st.split("\n").map((l) => "      " + l).join("\n"));
