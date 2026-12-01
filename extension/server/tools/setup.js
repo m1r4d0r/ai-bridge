@@ -27,6 +27,7 @@ export function registerSetupTools(server, ctx) {
       title: "AI 브리지 설정",
       description: `엔진 설치·업데이트·로그인·계정 관리, 확장 프로그램 업데이트 확인. 사용자가 요청했거나 ai_status에서 필요하다고 나왔을 때만 쓴다.
 - install: 엔진 CLI 설치 (gpt: Codex 약 190MB, gemini: Antigravity 약 240MB). Node.js 불필요. 1~3분.
+  설치는 사용자가 좋다고 한 뒤에 한다. 엔진이 없으면 길게 설명하지 말고 "○○를 쓰려면 엔진을 먼저 설치해야 해요. 설치할까요?"처럼 짧게 묻는다.
 - update: 엔진 CLI를 최신으로
 - login: 기본 브라우저에 로그인 탭을 연다. 사용자는 브라우저에서 로그인만 하면 된다 (gpt: ChatGPT, gemini: Google).
   account에 새 이름을 주면 그 이름의 계정을 추가한다 (예: "무료", "회사"). 생략하면 "기본" 계정.
@@ -90,7 +91,7 @@ async function engineLines(engine) {
   const st = engineState(engine.id);
   const lines = [`■ ${engine.label}`];
   if (!found) {
-    lines.push(`- 설치 안 됨 — ai_setup (engine: ${engine.id}, action: install)`);
+    lines.push(`- 설치 안 됨 — 쓰려면 먼저 설치해야 합니다. 사용자에게 "설치할까요?"라고 묻고, 좋다고 하면 ai_setup (engine: ${engine.id}, action: install)`);
     return lines;
   }
   lines.push(

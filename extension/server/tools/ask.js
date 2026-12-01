@@ -7,12 +7,14 @@ import { getEngine } from "../engines/index.js";
 import { askOne, writeAskRecord } from "../jobs/ask.js";
 import { startJob, waitForNews } from "../jobs/registry.js";
 import { appendReport } from "../record.js";
+import { installNotice } from "./preflight.js";
 import { WAIT_NOTE, newsResponse } from "./results.js";
 import { errorResponse, startHeartbeat, text } from "./respond.js";
 
 const ASK_DESCRIPTION = `같은 질문을 GPT(Codex)와 Gemini(Antigravity)에게 동시에 보내 각자의 답을 받아 온다. 사용자의 구독 로그인을 쓴다.
 - 다른 AI들은 이 대화를 모른다. 필요한 배경·조건·원하는 답 형식을 question 안에 모두 적어 보낼 것.
   PC 파일을 보게 하려면 절대 경로를 적는다 (읽기만 가능, 고치지는 못함 — 고친 내용은 답으로 받는다).
+- 엔진이 이 PC에 설치되어 있지 않으면 시작하지 않고 "[설치 필요]"로 답한다. 그 답에 적힌 한 문장으로 사용자에게 설치할지만 묻고, 좋다고 하면 ai_setup install → (필요하면 login) → 같은 요청을 다시 한다.
 - ${WAIT_NOTE}
   답이 도착할 때마다 "○○ 답 도착"으로 사용자에게 바로 보여 준다.
 - 모든 답이 도착하면 기록 파일(${config.answersDir})이 생긴다. 그때 Claude 자신의 답도 더해 공통점·차이·추천을 정리한
@@ -40,6 +42,9 @@ export function registerAskTools(server) {
     },
     async (args, extra) => {
       const engines = [...new Set(args.engines?.length ? args.engines : ["gpt", "gemini"])];
+      // 시작하기 전에: 물어볼 엔진이 설치돼 있지 않으면 보내지 않고 설치할지부터 묻게 한다
+      const notice = installNotice("ask", engines);
+      if (notice) return text(notice);
       const askArgs = {
         question: args.question,
         title: args.title,

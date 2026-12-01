@@ -58,7 +58,7 @@ const hasCredential = () => credExistsFast(GEMINI_MAIN);
  */
 async function withAccount(account, fn) {
   const agy = engine.find();
-  if (!agy) throw new EngineError("not_installed", "Antigravity CLI가 없습니다. ai_setup (engine: gemini, action: install)로 설치할 수 있습니다.");
+  if (!agy) throw new EngineError("not_installed", "Gemini 엔진(Antigravity CLI)이 이 PC에 설치되어 있지 않습니다. ai_setup (engine: gemini, action: install)로 설치할 수 있습니다.");
   if (loginInProgress) throw new EngineError("not_logged_in", "Gemini 브라우저 로그인을 기다리는 중입니다. 로그인을 마친 뒤 다시 요청하세요.");
   await acquireGemini(account);
   try {

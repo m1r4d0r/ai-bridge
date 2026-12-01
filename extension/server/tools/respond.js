@@ -13,6 +13,7 @@ const KIND_LABEL = {
 };
 
 const KIND_HINT = {
+  not_installed: '사용자에게 "엔진을 먼저 설치해야 해요. 설치할까요?"라고 짧게 묻고, 좋다고 하면 ai_setup (action: install)로 설치한 뒤 재시도하세요.',
   login: "ai_setup (action: login)으로 다시 로그인한 뒤 재시도하세요.",
   not_logged_in: "ai_setup (action: login)으로 로그인하세요. 브라우저에서 로그인만 하면 됩니다.",
   quota: "구독의 사용 한도에 걸렸습니다. 한도가 풀린 뒤 재시도하거나 다른 엔진을 쓰세요.",

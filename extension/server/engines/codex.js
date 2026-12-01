@@ -102,7 +102,7 @@ function codexEnv(codex, home) {
 function requireCodex() {
   const codex = engine.find();
   if (!codex) {
-    throw new EngineError("not_installed", "Codex CLI가 없습니다. ai_setup (engine: gpt, action: install)로 설치할 수 있습니다.");
+    throw new EngineError("not_installed", "GPT 엔진(Codex CLI)이 이 PC에 설치되어 있지 않습니다. ai_setup (engine: gpt, action: install)로 설치할 수 있습니다.");
   }
   return codex;
 }
