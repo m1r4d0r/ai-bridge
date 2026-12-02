@@ -10,8 +10,8 @@ Claude 데스크톱 앱의 대화에서 내 **ChatGPT·Google 구독 로그인**
 API 키가 필요 없고, Node.js도 필요 없습니다.
 
 <p align="center">
-  <a href="https://youtu.be/qGx34vkgqyc"><img src="https://img.youtube.com/vi/qGx34vkgqyc/hqdefault.jpg" width="480" alt="AI 브리지 소개 영상"></a><br>
-  ▶ <a href="https://youtu.be/qGx34vkgqyc">소개 영상 보기 (YouTube)</a>
+  <a href="https://youtu.be/Bv1aZbx3e_Q"><img src="https://img.youtube.com/vi/Bv1aZbx3e_Q/hqdefault.jpg" width="480" alt="AI 브리지 소개 영상"></a><br>
+  ▶ <a href="https://youtu.be/Bv1aZbx3e_Q">소개 영상 보기 (YouTube)</a>
 </p>
 
 ## 어디서 쓸 수 있나
